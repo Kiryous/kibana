@@ -7,7 +7,10 @@
 
 import type { KibanaRequest } from '@kbn/core-http-server';
 import { SpanKind } from '@opentelemetry/api';
-import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import type {
+  WorkflowsScopedClient,
+  WorkflowsScopedExecuteWorkflowParams,
+} from '@kbn/workflows-management-plugin/server';
 import {
   ElasticGenAIAttributes,
   GenAISemanticConventions,
@@ -16,7 +19,15 @@ import {
 import { toWorkflowExecutionState } from './get_execution_state';
 import type { WorkflowExecutionResult } from './execute_workflow_types';
 
-type WorkflowApi = WorkflowsServerPluginSetup['management'];
+/**
+ * Runs workflows: the internal `management` API (no privilege checks) or a scoped
+ * client, which checks the execute privilege and runs as its own request.
+ */
+interface WorkflowExecutor {
+  executeWorkflow: (
+    params: WorkflowsScopedExecuteWorkflowParams & { request: KibanaRequest }
+  ) => ReturnType<WorkflowsScopedClient['executeWorkflow']>;
+}
 
 const DEFAULT_COMPLETION_TIMEOUT_SEC = 120;
 
@@ -24,7 +35,7 @@ interface ExecuteWorkflowBaseParams {
   workflowParams: Record<string, unknown>;
   request: KibanaRequest;
   spaceId: string;
-  workflowApi: WorkflowApi;
+  workflowApi: WorkflowExecutor;
   waitForCompletion?: boolean;
   completionTimeoutSec?: number;
   metadata?: Record<string, unknown>;

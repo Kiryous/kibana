@@ -16,7 +16,7 @@ import type {
   AlertingApiRequestHandlerContext,
   AlertingServerSetup,
 } from '@kbn/alerting-plugin/server';
-import type { CustomRequestHandlerContext, IRouter } from '@kbn/core/server';
+import type { CustomRequestHandlerContext, IRouter, KibanaRequest } from '@kbn/core/server';
 import type { FeaturesPluginSetup } from '@kbn/features-plugin/server';
 
 import type { InboxPluginSetup } from '@kbn/inbox-plugin/server';
@@ -38,9 +38,13 @@ import type {
   WorkflowsExtensionsServerPluginStart,
 } from '@kbn/workflows-extensions/server';
 import type { WorkflowsManagementApi } from './api/workflows_management_api';
+import type { WorkflowsScopedClient } from './client/workflows_scoped_client';
 
 export interface WorkflowsServerPluginSetup {
+  /** Internal API without privilege checks, for system work. */
   management: WorkflowsManagementApi;
+  /** Returns a client that enforces the request's Workflows privileges on every call. */
+  getScopedClient: (request: KibanaRequest) => WorkflowsScopedClient;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-empty-interface

@@ -6,20 +6,15 @@
  */
 
 import { z } from '@kbn/zod/v4';
-import type { KibanaRequest } from '@kbn/core-http-server';
 import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
-import type { SecurityPluginStart } from '@kbn/security-plugin-types-server';
-import { ToolType, platformCoreTools, createForbiddenError } from '@kbn/agent-builder-common';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
+import { ToolType, platformCoreTools } from '@kbn/agent-builder-common';
 import type { WorkflowToolConfig } from '@kbn/agent-builder-common/tools';
 import { createErrorResult, getAgentFromRunContext } from '@kbn/agent-builder-server';
 import { WAIT_FOR_COMPLETION_TIMEOUT_SEC } from '@kbn/agent-builder-common/tools/types/workflow';
 import { cleanPrompt } from '@kbn/agent-builder-genai-utils/prompts';
 import { errorResult, otherResult } from '@kbn/agent-builder-genai-utils/tools/utils/results';
-import {
-  executeWorkflow,
-  hasWorkflowReadPrivilege,
-  hasWorkflowExecutePrivilege,
-} from '@kbn/agent-builder-tools-base/workflows';
+import { executeWorkflow } from '@kbn/agent-builder-tools-base/workflows';
 import type { AnyToolTypeDefinition } from '../definitions';
 import { generateSchema } from './generate_schema';
 import { configurationSchema, configurationUpdateSchema } from './schemas';
@@ -27,10 +22,8 @@ import { validateWorkflowId } from './validation';
 
 export const getWorkflowToolType = ({
   workflowsManagement,
-  security,
 }: {
   workflowsManagement?: WorkflowsServerPluginSetup;
-  security: SecurityPluginStart | undefined;
 }): AnyToolTypeDefinition<ToolType.workflow, WorkflowToolConfig, z.ZodObject<any>> => {
   // workflow plugin not present - we disable the workflow tool type
   if (!workflowsManagement) {
@@ -42,7 +35,7 @@ export const getWorkflowToolType = ({
 
   return {
     toolType: ToolType.workflow,
-    getDynamicProps: (config, { spaceId }) => {
+    getDynamicProps: (config, { spaceId, request: propsRequest }) => {
       return {
         getHandler: () => {
           return async (params, { request, runContext }) => {
@@ -50,7 +43,9 @@ export const getWorkflowToolType = ({
             const workflowId = config.workflow_id;
             const agentId = getAgentFromRunContext(runContext)?.agentId;
 
-            const canExecute = await hasWorkflowExecutePrivilege({ security, request, spaceId });
+            const { execute: canExecute } = await workflowsManagement
+              .getScopedClient(request)
+              .getAuthorizedOperations(spaceId);
             if (!canExecute) {
               return {
                 results: [
@@ -94,10 +89,15 @@ export const getWorkflowToolType = ({
           };
         },
         getSchema: async () => {
-          const workflow = await workflowsManagement.management.getWorkflow(
-            config.workflow_id,
-            spaceId
-          );
+          const workflow = await workflowsManagement
+            .getScopedClient(propsRequest)
+            .getWorkflow(config.workflow_id, spaceId)
+            .catch((error: unknown) => {
+              if (error instanceof WorkflowForbiddenError) {
+                return null;
+              }
+              throw error;
+            });
           if (!workflow) {
             // if workflow is not accessible, error will be handled elsewhere
             return z.object({});
@@ -130,14 +130,8 @@ export const getWorkflowToolType = ({
     createSchema: configurationSchema,
     updateSchema: configurationUpdateSchema,
     validateForCreate: async ({ config, context: { spaceId, request } }) => {
-      await assertWorkflowReadPrivilege({
-        security,
-        request,
-        spaceId,
-        workflowId: config.workflow_id,
-      });
       await validateWorkflowId({
-        workflows: workflowsManagement,
+        workflowsClient: workflowsManagement.getScopedClient(request),
         workflowId: config.workflow_id,
         spaceId,
       });
@@ -148,14 +142,8 @@ export const getWorkflowToolType = ({
         ...current,
         ...update,
       };
-      await assertWorkflowReadPrivilege({
-        security,
-        request,
-        spaceId,
-        workflowId: mergedConfig.workflow_id,
-      });
       await validateWorkflowId({
-        workflows: workflowsManagement,
+        workflowsClient: workflowsManagement.getScopedClient(request),
         workflowId: mergedConfig.workflow_id,
         spaceId,
       });
@@ -163,23 +151,4 @@ export const getWorkflowToolType = ({
       return mergedConfig;
     },
   };
-};
-
-const assertWorkflowReadPrivilege = async ({
-  security,
-  request,
-  spaceId,
-  workflowId,
-}: {
-  security: SecurityPluginStart | undefined;
-  request: KibanaRequest;
-  spaceId: string;
-  workflowId: string;
-}): Promise<void> => {
-  const canRead = await hasWorkflowReadPrivilege({ security, request, spaceId });
-  if (!canRead) {
-    throw createForbiddenError(
-      `Unauthorized to reference workflow '${workflowId}'. The 'workflowsManagement' read privilege is required.`
-    );
-  }
 };

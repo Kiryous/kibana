@@ -8,7 +8,11 @@
 import type { AgentBuilderPluginSetup } from '@kbn/agent-builder-server';
 import type { CoreStart } from '@kbn/core/server';
 import type { SecurityPluginStart } from '@kbn/security-plugin/server';
-import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import type { KibanaRequest } from '@kbn/core-http-server';
+import type {
+  WorkflowsScopedClient,
+  WorkflowsServerPluginSetup,
+} from '@kbn/workflows-management-plugin/server';
 import type { ContextEnginePluginStart } from '@kbn/context-engine-plugin/server';
 import { createSaveAutomationTool } from './save_automation/tool';
 import { createListAiIndicesTool } from './list_ai_indices/tool';
@@ -23,12 +27,14 @@ export const registerAgentBuilderTools = ({
   getCoreStart,
   getSecurityStart,
   getWorkflowsManagement,
+  getWorkflowsClient,
 }: {
   agentBuilder: AgentBuilderPluginSetup;
   getContextEngineStart: () => Promise<ContextEnginePluginStart>;
   getCoreStart: () => Promise<CoreStart>;
   getSecurityStart: () => Promise<SecurityPluginStart | undefined>;
   getWorkflowsManagement: () => WorkflowsManagementApi;
+  getWorkflowsClient: (request: KibanaRequest) => WorkflowsScopedClient;
 }): void => {
   agentBuilder.tools.register(
     createSaveAutomationTool({
@@ -36,6 +42,7 @@ export const registerAgentBuilderTools = ({
       getCoreStart,
       getSecurityStart,
       getWorkflowsManagement,
+      getWorkflowsClient,
     })
   );
 

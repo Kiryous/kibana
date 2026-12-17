@@ -9,7 +9,6 @@ import type { CoreSetup, CoreStart, Plugin, PluginInitializerContext } from '@kb
 import type { Logger } from '@kbn/logging';
 import type { BuiltinToolDefinition } from '@kbn/agent-builder-server';
 import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
-import type { SecurityPluginStart } from '@kbn/security-plugin-types-server';
 import type { PluginConfig } from './config';
 import type {
   PluginSetupDependencies,
@@ -48,7 +47,6 @@ export class AgentBuilderWorkflowsPlugin
 {
   private readonly logger: Logger;
   private api: WorkflowsManagementApi | null = null;
-  private security?: SecurityPluginStart;
 
   constructor(context: PluginInitializerContext<PluginConfig>) {
     this.logger = context.logger.get();
@@ -62,36 +60,34 @@ export class AgentBuilderWorkflowsPlugin
     const api = workflowsManagement.management;
     this.api = api;
 
-    const getSecurity = () => this.security;
-
     const aiTelemetryClient = new WorkflowsAiTelemetryClient(coreSetup.analytics, this.logger);
 
     // Workflow tools
-    registerValidateWorkflowTool(agentBuilder, api);
-    registerGetWorkflowTool(agentBuilder, api, getSecurity);
+    registerValidateWorkflowTool(agentBuilder, workflowsManagement);
+    registerGetWorkflowTool(agentBuilder, workflowsManagement);
     registerGetStepDefinitionsTool(agentBuilder, api);
     registerGetTriggerDefinitionsTool(agentBuilder, api);
     registerGetConnectorsTool(agentBuilder, api);
     registerGetExamplesTool(agentBuilder);
-    registerWorkflowExecuteStepTool(agentBuilder, api);
+    registerWorkflowExecuteStepTool(agentBuilder, workflowsManagement);
 
     // Workflow attachment types
-    registerWorkflowYamlAttachment(agentBuilder, api);
+    registerWorkflowYamlAttachment(agentBuilder, workflowsManagement);
     registerWorkflowYamlDiffAttachment(agentBuilder);
 
     // Workflow authoring skill
     agentBuilder.skills.register(workflowAuthoringSkill);
 
     // Workflow SML type for the agent context layer
-    agentBuilderSml.registerType(createWorkflowSmlType(api));
+    agentBuilderSml.registerType(createWorkflowSmlType(workflowsManagement));
 
     // Platform-level workflow execution tools
     const platformTools: Array<BuiltinToolDefinition<any>> = [
-      getWorkflowExecutionStatusTool({ workflowsManagement, getSecurity }),
+      getWorkflowExecutionStatusTool({ workflowsManagement }),
       resumeWorkflowExecutionTool({ workflowsManagement }),
-      listWorkflowExecutionsTool({ workflowsManagement, getSecurity }),
+      listWorkflowExecutionsTool({ workflowsManagement }),
       generateWorkflowTool({ workflowsManagement, aiTelemetryClient }),
-      executeWorkflowTool({ workflowsManagement, getSecurity }),
+      executeWorkflowTool({ workflowsManagement }),
     ];
     platformTools.forEach((tool) => agentBuilder.tools.register(tool));
 
@@ -102,7 +98,6 @@ export class AgentBuilderWorkflowsPlugin
     coreStart: CoreStart,
     startDeps: PluginStartDependencies
   ): AgentBuilderWorkflowsPluginStart {
-    this.security = startDeps.security;
     if (this.api) {
       this.api.setSmlIndexAttachment(
         startDeps.agentBuilderSml.indexAttachment,

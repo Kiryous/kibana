@@ -7,10 +7,6 @@
 
 import { ToolType } from '@kbn/agent-builder-common';
 import { ToolResultType } from '@kbn/agent-builder-common/tools/tool_result';
-import {
-  hasWorkflowExecutePrivilege,
-  hasWorkflowReadPrivilege,
-} from '@kbn/agent-builder-tools-base/workflows';
 import type { BuiltinToolDefinition } from '@kbn/agent-builder-server';
 import type { CoreStart } from '@kbn/core/server';
 import type { SecurityPluginStart } from '@kbn/security-plugin/server';
@@ -21,7 +17,11 @@ import {
   MAX_AI_INDEX_ID_LENGTH,
 } from '@kbn/context-engine-plugin/common/constants';
 import { validateAiIndexId } from '@kbn/context-engine-plugin/common/validation';
-import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import type { KibanaRequest } from '@kbn/core-http-server';
+import type {
+  WorkflowsScopedClient,
+  WorkflowsServerPluginSetup,
+} from '@kbn/workflows-management-plugin/server';
 import type { AiIndexService } from '@kbn/context-engine-plugin/server/ai_indices/service';
 import { CONTEXT_ENGINE_SAVE_AUTOMATION_TOOL_ID } from '../../../../common/agent_builder_tools';
 import type { SaveAutomationParams, SavedWorkflowSummary } from './handler';
@@ -142,11 +142,13 @@ export const createSaveAutomationTool = ({
   getCoreStart,
   getSecurityStart,
   getWorkflowsManagement,
+  getWorkflowsClient,
 }: {
   getAiIndexService: () => Promise<AiIndexService>;
   getCoreStart: () => Promise<CoreStart>;
   getSecurityStart: () => Promise<SecurityPluginStart | undefined>;
   getWorkflowsManagement: () => WorkflowsManagementApi;
+  getWorkflowsClient: (request: KibanaRequest) => WorkflowsScopedClient;
 }): BuiltinToolDefinition<typeof saveAutomationSchema> => ({
   id: CONTEXT_ENGINE_SAVE_AUTOMATION_TOOL_ID,
   type: ToolType.builtin,
@@ -202,11 +204,9 @@ export const createSaveAutomationTool = ({
       }
 
       const resolveSaved = async (id: string): Promise<SavedWorkflowSummary | undefined> => {
-        const canRead = await hasWorkflowReadPrivilege({
-          security: await getSecurityStart(),
-          request,
-          spaceId,
-        });
+        const { read: canRead } = await getWorkflowsClient(request).getAuthorizedOperations(
+          spaceId
+        );
 
         return canRead
           ? tryResolveSavedWorkflowById({
@@ -227,12 +227,7 @@ export const createSaveAutomationTool = ({
       // The dialog is binary, so a run the caller cannot perform is never offered as one: without
       // the execute privilege this degrades to a plain save, which is what the handler will do.
       const willRun =
-        run &&
-        (await hasWorkflowExecutePrivilege({
-          security: await getSecurityStart(),
-          request,
-          spaceId,
-        }));
+        run && (await getWorkflowsClient(request).getAuthorizedOperations(spaceId)).execute;
 
       // What the workflow's `enabled` flag will be once this call has written: whatever the
       // definition being saved declares, or the stored flag when nothing is being written.
@@ -304,6 +299,7 @@ export const createSaveAutomationTool = ({
         getCoreStart,
         getSecurityStart,
         getWorkflowsManagement,
+        getWorkflowsClient,
       });
 
       return {

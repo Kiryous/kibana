@@ -7,13 +7,12 @@
 
 import { z } from '@kbn/zod/v4';
 import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
-import type { SecurityPluginStart } from '@kbn/security-plugin-types-server';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 import { platformCoreTools, ToolType } from '@kbn/agent-builder-common';
 import type { BuiltinToolDefinition } from '@kbn/agent-builder-server';
 import { cleanPrompt } from '@kbn/agent-builder-genai-utils/prompts';
 import { getExecutionState } from '@kbn/agent-builder-tools-base/workflows';
 import { errorResult, otherResult } from '@kbn/agent-builder-genai-utils/tools/utils/results';
-import { hasWorkflowExecutionReadPrivilege } from './utils/check_execution_read_privilege';
 
 const getWorkflowExecutionStatusSchema = z.object({
   executionId: z
@@ -23,13 +22,9 @@ const getWorkflowExecutionStatusSchema = z.object({
 
 export const getWorkflowExecutionStatusTool = ({
   workflowsManagement,
-  getSecurity,
 }: {
   workflowsManagement: WorkflowsServerPluginSetup;
-  getSecurity: () => SecurityPluginStart | undefined;
 }): BuiltinToolDefinition<typeof getWorkflowExecutionStatusSchema> => {
-  const { management: workflowApi } = workflowsManagement;
-
   return {
     id: platformCoreTools.getWorkflowExecutionStatus,
     type: ToolType.builtin,
@@ -50,21 +45,10 @@ export const getWorkflowExecutionStatusTool = ({
     },
     handler: async ({ executionId }, { spaceId, request }) => {
       try {
-        const authorized = await hasWorkflowExecutionReadPrivilege({
-          getSecurity,
-          request,
-          spaceId,
-        });
-        if (!authorized) {
-          return {
-            results: [errorResult(`Workflow execution with ID '${executionId}' not found.`)],
-          };
-        }
-
         const execution = await getExecutionState({
           executionId,
           spaceId,
-          workflowApi,
+          workflowApi: workflowsManagement.getScopedClient(request),
         });
 
         if (execution) {
@@ -77,6 +61,12 @@ export const getWorkflowExecutionStatusTool = ({
           };
         }
       } catch (e) {
+        // Unauthorized reads look like a missing execution, so the ID's existence is not leaked.
+        if (e instanceof WorkflowForbiddenError) {
+          return {
+            results: [errorResult(`Workflow execution with ID '${executionId}' not found.`)],
+          };
+        }
         const message = e instanceof Error ? e.message : String(e);
         return {
           results: [errorResult(`Failed to retrieve workflow execution status: ${message}`)],

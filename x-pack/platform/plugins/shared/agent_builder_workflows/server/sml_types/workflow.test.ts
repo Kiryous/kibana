@@ -10,11 +10,14 @@ import type { ElasticsearchClient } from '@kbn/core-elasticsearch-server';
 import type { Logger } from '@kbn/logging';
 import { createWorkflowSmlType } from './workflow';
 import { WORKFLOW_YAML_ATTACHMENT_TYPE } from '@kbn/workflows/common/constants';
-import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import type {
+  WorkflowsScopedClient,
+  WorkflowsServerPluginSetup,
+} from '@kbn/workflows-management-plugin/server';
 import { workflowIndexName } from '@kbn/workflows-management-plugin/server/storage/workflow_storage';
 import { WORKFLOW_KI_TYPE } from '@kbn/agent-builder-elastic-ai-index-ki-types';
 
-type WorkflowsManagementApi = WorkflowsServerPluginSetup['management'];
+type WorkflowsScopedClientMock = Pick<WorkflowsScopedClient, 'getWorkflow'>;
 
 const indexPattern = `${workflowIndexName}-*`;
 
@@ -31,11 +34,14 @@ const createMockLogger = (): Logger =>
     warn: jest.fn(),
   } as unknown as Logger);
 
-const createMockApi = (overrides: Partial<WorkflowsManagementApi> = {}) =>
+const createMockApi = (overrides: Partial<WorkflowsScopedClientMock> = {}) =>
   ({
     getWorkflow: jest.fn().mockResolvedValue(null),
     ...overrides,
-  } as unknown as WorkflowsManagementApi);
+  } as WorkflowsScopedClientMock);
+
+const toWorkflowsManagement = (scopedClient: WorkflowsScopedClientMock) =>
+  ({ getScopedClient: jest.fn(() => scopedClient) } as unknown as WorkflowsServerPluginSetup);
 
 const createSmlDocument = (originId = 'workflow-abc'): SmlDocument => ({
   type: 'workflow',
@@ -61,12 +67,12 @@ const createSmlDocument = (originId = 'workflow-abc'): SmlDocument => ({
 describe('workflowSmlType', () => {
   describe('id and fetchFrequency', () => {
     it('has id "workflow"', () => {
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
       expect(smlType.id).toBe('workflow');
     });
 
     it('returns 30m fetch frequency', () => {
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
       expect(smlType.fetchFrequency!()).toBe('30m');
     });
   });
@@ -86,7 +92,7 @@ describe('workflowSmlType', () => {
         },
       ]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const pages = [];
       for await (const page of smlType.list({
@@ -150,7 +156,7 @@ describe('workflowSmlType', () => {
           .mockResolvedValueOnce({ hits: { hits: secondPageHits } }),
       } as unknown as ElasticsearchClient;
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const pages = [];
       for await (const page of smlType.list({
@@ -173,7 +179,7 @@ describe('workflowSmlType', () => {
     it('yields empty when no workflows exist', async () => {
       const esClient = createMockEsClient([]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const pages = [];
       for await (const page of smlType.list({
@@ -193,7 +199,7 @@ describe('workflowSmlType', () => {
       } as unknown as ElasticsearchClient;
       const logger = createMockLogger();
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const pages = [];
       for await (const page of smlType.list({
@@ -219,7 +225,7 @@ describe('workflowSmlType', () => {
         },
       ]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const pages = [];
       for await (const page of smlType.list({
@@ -244,7 +250,7 @@ describe('workflowSmlType', () => {
         { _id: 'workflow-no-source', _source: null, sort: [2] },
       ]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const pages = [];
       for await (const page of smlType.list({
@@ -275,7 +281,7 @@ describe('workflowSmlType', () => {
         },
       ]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const result = await smlType.getSmlEntry('workflow-abc', {
         esClient,
@@ -301,7 +307,7 @@ describe('workflowSmlType', () => {
     it('queries ES with correct parameters', async () => {
       const esClient = createMockEsClient([]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       await smlType.getSmlEntry('workflow-abc', {
         esClient,
@@ -328,7 +334,7 @@ describe('workflowSmlType', () => {
     it('returns undefined when workflow is not found', async () => {
       const esClient = createMockEsClient([]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const result = await smlType.getSmlEntry('nonexistent', {
         esClient,
@@ -350,7 +356,7 @@ describe('workflowSmlType', () => {
         },
       ]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const result = await smlType.getSmlEntry('workflow-minimal', {
         esClient,
@@ -375,7 +381,7 @@ describe('workflowSmlType', () => {
         },
       ]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const result = await smlType.getSmlEntry('workflow-no-name', {
         esClient,
@@ -392,7 +398,7 @@ describe('workflowSmlType', () => {
       } as unknown as ElasticsearchClient;
       const logger = createMockLogger();
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const result = await smlType.getSmlEntry('workflow-abc', {
         esClient,
@@ -420,7 +426,7 @@ describe('workflowSmlType', () => {
         },
       ]);
 
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
 
       const result = await smlType.getSmlEntry('workflow-empty-arrays', {
         esClient,
@@ -437,7 +443,7 @@ describe('workflowSmlType', () => {
 
   describe('getPermissions', () => {
     it('returns the registered ai_index read action for workflows', () => {
-      const smlType = createWorkflowSmlType(createMockApi());
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(createMockApi()));
       const permissions = smlType.getPermissions!('workflow-abc', {
         esClient: createMockEsClient(),
         savedObjectsClient: {} as never,
@@ -459,7 +465,7 @@ describe('workflowSmlType', () => {
         }),
       });
 
-      const smlType = createWorkflowSmlType(api);
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(api));
 
       const result = await smlType.toAttachment(createSmlDocument(), {
         savedObjectsClient: {} as never,
@@ -477,10 +483,10 @@ describe('workflowSmlType', () => {
       });
     });
 
-    it('calls api.getWorkflow with correct origin_id and spaceId', async () => {
+    it('reads the workflow with the scoped client for the origin_id and spaceId', async () => {
       const api = createMockApi();
 
-      const smlType = createWorkflowSmlType(api);
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(api));
 
       await smlType.toAttachment(createSmlDocument('workflow-xyz'), {
         savedObjectsClient: {} as never,
@@ -496,7 +502,7 @@ describe('workflowSmlType', () => {
         getWorkflow: jest.fn().mockResolvedValue(null),
       });
 
-      const smlType = createWorkflowSmlType(api);
+      const smlType = createWorkflowSmlType(toWorkflowsManagement(api));
 
       const result = await smlType.toAttachment(createSmlDocument(), {
         savedObjectsClient: {} as never,

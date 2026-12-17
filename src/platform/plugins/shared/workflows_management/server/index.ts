@@ -23,3 +23,11 @@ export type {
   BulkScheduleWorkflowItem,
   WorkflowsManagementApi,
 } from './api/workflows_management_api';
+export type {
+  WorkflowsAuthorizedOperations,
+  WorkflowsOperation,
+  WorkflowsScopedClient,
+  WorkflowsScopedExecuteWorkflowParams,
+  WorkflowsScopedTestStepParams,
+} from './client/workflows_scoped_client';
+export { WorkflowForbiddenError } from './api/workflow_forbidden_error';

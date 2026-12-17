@@ -126,7 +126,6 @@ export class ServiceManager {
     featureFlags,
     actions,
     taskManager,
-    securityPlugin,
     trackingService,
     analyticsService,
     searchInferenceEndpoints,
@@ -173,7 +172,6 @@ export class ServiceManager {
       uiSettings,
       savedObjects,
       actions,
-      securityPlugin,
     });
 
     const skillsServiceStart = this.services.skills.start({

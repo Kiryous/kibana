@@ -336,14 +336,7 @@ export class AgentBuilderPlugin
     }).then((teardownTracing) => {
       this.teardownTracing = teardownTracing;
     });
-    const {
-      inference,
-      spaces,
-      actions,
-      taskManager,
-      searchInferenceEndpoints,
-      security: securityPlugin,
-    } = startDeps;
+    const { inference, spaces, actions, taskManager, searchInferenceEndpoints } = startDeps;
     const { elasticsearch, http, security, uiSettings, savedObjects, dataStreams, featureFlags } =
       coreStart;
 
@@ -358,7 +351,6 @@ export class AgentBuilderPlugin
     const startServices = this.serviceManager.startServices({
       logger: this.logger.get('services'),
       security,
-      securityPlugin,
       elasticsearch,
       http,
       inference,

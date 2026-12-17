@@ -35,7 +35,7 @@ export class ContextEngineAgentBuilderPlugin
     registerContextEngineAgentBuilderIntegration({
       coreSetup,
       agentBuilder: setupDeps.agentBuilder,
-      workflowsManagement: setupDeps.workflowsManagement.management,
+      workflowsManagement: setupDeps.workflowsManagement,
     });
 
     return {};

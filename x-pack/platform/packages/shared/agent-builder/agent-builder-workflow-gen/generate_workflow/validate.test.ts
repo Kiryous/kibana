@@ -9,7 +9,7 @@ import { validateGeneratedYaml } from './validate';
 
 describe('validateGeneratedYaml', () => {
   it('returns valid + parsedWorkflow when api succeeds', async () => {
-    const api = {
+    const workflowsClient = {
       validateWorkflow: jest.fn().mockResolvedValue({
         valid: true,
         diagnostics: [],
@@ -18,17 +18,17 @@ describe('validateGeneratedYaml', () => {
     } as any;
 
     const result = await validateGeneratedYaml('yaml', {
-      api,
+      workflowsClient,
       spaceId: 'default',
-      request: {} as any,
     });
+    expect(workflowsClient.validateWorkflow).toHaveBeenCalledWith('yaml', 'default');
     expect(result.valid).toBe(true);
     expect(result.parsedWorkflow).toBeDefined();
     expect(result.errors).toEqual([]);
   });
 
   it('returns compacted error strings when invalid', async () => {
-    const api = {
+    const workflowsClient = {
       validateWorkflow: jest.fn().mockResolvedValue({
         valid: false,
         diagnostics: [
@@ -39,9 +39,8 @@ describe('validateGeneratedYaml', () => {
     } as any;
 
     const result = await validateGeneratedYaml('y', {
-      api,
+      workflowsClient,
       spaceId: 'default',
-      request: {} as any,
     });
     expect(result.valid).toBe(false);
     expect(result.errors).toEqual(['[schema] missing field (at steps.0)']);

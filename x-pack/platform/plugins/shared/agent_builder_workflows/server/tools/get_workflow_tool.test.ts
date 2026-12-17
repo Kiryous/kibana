@@ -10,7 +10,10 @@ import type { ToolHandlerStandardReturn } from '@kbn/agent-builder-server/tools'
 import { ATTACHMENT_REF_ACTOR } from '@kbn/agent-builder-common/attachments';
 import { ToolResultType } from '@kbn/agent-builder-common';
 import { WORKFLOW_YAML_ATTACHMENT_TYPE } from '@kbn/workflows/common/constants';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 import { attachSavedWorkflowToConversation, registerGetWorkflowTool } from './get_workflow_tool';
+
+class TestForbiddenError extends WorkflowForbiddenError {}
 
 const invokeHandler = async (tool: BuiltinToolDefinition, input: unknown, context: unknown) =>
   (await tool.handler(input as never, context as never)) as ToolHandlerStandardReturn;
@@ -18,22 +21,13 @@ const invokeHandler = async (tool: BuiltinToolDefinition, input: unknown, contex
 describe('registerGetWorkflowTool', () => {
   let registeredTool: BuiltinToolDefinition;
 
-  const mockApi = {
+  const mockClient = {
     getWorkflow: jest.fn(),
-  } as any;
+  };
 
-  const mockSecurity = {
-    authz: {
-      actions: {
-        api: {
-          get: jest.fn((action: string) => action),
-        },
-      },
-      checkPrivilegesWithRequest: jest.fn(),
-    },
+  const mockWorkflowsManagement = {
+    getScopedClient: jest.fn(() => mockClient),
   } as any;
-
-  const getSecurity = () => mockSecurity;
 
   const workflow = {
     id: 'wf-support-cases',
@@ -52,13 +46,7 @@ describe('registerGetWorkflowTool', () => {
   beforeEach(() => {
     jest.clearAllMocks();
 
-    mockSecurity.authz.checkPrivilegesWithRequest.mockReturnValue({
-      atSpace: jest.fn().mockReturnValue({
-        hasAllRequested: true,
-      }),
-    });
-
-    mockApi.getWorkflow.mockResolvedValue(workflow);
+    mockClient.getWorkflow.mockResolvedValue(workflow);
 
     const agentBuilder = {
       tools: {
@@ -68,7 +56,7 @@ describe('registerGetWorkflowTool', () => {
       },
     } as any;
 
-    registerGetWorkflowTool(agentBuilder, mockApi, getSecurity);
+    registerGetWorkflowTool(agentBuilder, mockWorkflowsManagement);
   });
 
   it('registers with correct id', () => {
@@ -84,7 +72,7 @@ describe('registerGetWorkflowTool', () => {
 
     const result = await invokeHandler(registeredTool, { workflowId: 'wf-support-cases' }, context);
 
-    expect(mockApi.getWorkflow).toHaveBeenCalledWith('wf-support-cases', 'default');
+    expect(mockClient.getWorkflow).toHaveBeenCalledWith('wf-support-cases', 'default');
     expect(result.results).toHaveLength(1);
     expect(result.results[0]).toEqual({
       type: ToolResultType.other,
@@ -222,7 +210,7 @@ describe('registerGetWorkflowTool', () => {
   });
 
   it('returns an error when the workflow is not found', async () => {
-    mockApi.getWorkflow.mockResolvedValue(null);
+    mockClient.getWorkflow.mockResolvedValue(null);
     const context = {
       spaceId: 'default',
       request: { headers: {} },
@@ -235,11 +223,9 @@ describe('registerGetWorkflowTool', () => {
   });
 
   it('returns an error when the caller lacks read privilege', async () => {
-    mockSecurity.authz.checkPrivilegesWithRequest.mockReturnValue({
-      atSpace: jest.fn().mockReturnValue({
-        hasAllRequested: false,
-      }),
-    });
+    mockClient.getWorkflow.mockRejectedValue(
+      new TestForbiddenError('The workflowsManagement read privilege is required.')
+    );
 
     const context = {
       spaceId: 'default',
@@ -249,8 +235,9 @@ describe('registerGetWorkflowTool', () => {
 
     const result = await invokeHandler(registeredTool, { workflowId: 'wf-support-cases' }, context);
 
-    expect(mockApi.getWorkflow).not.toHaveBeenCalled();
+    expect(mockWorkflowsManagement.getScopedClient).toHaveBeenCalledWith(context.request);
     expect(result.results[0]?.type).toBe(ToolResultType.error);
+    expect(context.attachments.add).not.toHaveBeenCalled();
   });
 });
 

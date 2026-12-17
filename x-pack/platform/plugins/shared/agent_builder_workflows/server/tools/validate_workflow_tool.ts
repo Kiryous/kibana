@@ -83,8 +83,9 @@ const lookupStepDefinitions = async (
 
 export function registerValidateWorkflowTool(
   agentBuilder: AgentBuilderPluginSetup,
-  api: WorkflowsManagementApi
+  workflowsManagement: WorkflowsServerPluginSetup
 ): void {
+  const { management: api } = workflowsManagement;
   agentBuilder.tools.register({
     id: workflowTools.validateWorkflow,
     type: ToolType.builtin,
@@ -107,7 +108,9 @@ API documentation — Workflows guide: https://www.elastic.co/docs/explore-analy
     }),
     tags: ['workflows', 'yaml', 'validation'],
     handler: async ({ yaml }, { spaceId, request }) => {
-      const result = await api.validateWorkflow(yaml, spaceId, request);
+      const result = await workflowsManagement
+        .getScopedClient(request)
+        .validateWorkflow(yaml, spaceId);
 
       const { parsedWorkflow: _stripped, ...compactResult } = result;
 

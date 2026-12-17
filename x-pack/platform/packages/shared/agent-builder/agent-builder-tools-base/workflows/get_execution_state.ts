@@ -6,7 +6,7 @@
  */
 
 import type { JsonValue } from '@kbn/utility-types';
-import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import type { WorkflowsScopedClient } from '@kbn/workflows-management-plugin/server';
 import type { WaitForApprovalStep, WaitForInputStep, WorkflowExecutionDto } from '@kbn/workflows';
 import {
   ExecutionStatus,
@@ -15,7 +15,7 @@ import {
 } from '@kbn/workflows';
 import { getWorkflowOutput } from './get_workflow_output';
 
-type WorkflowApi = WorkflowsServerPluginSetup['management'];
+type WorkflowExecutionReader = Pick<WorkflowsScopedClient, 'getWorkflowExecution'>;
 
 export interface WaitingInputContext {
   /** Step execution document id for the paused HITL step instance. Compare across status polls. */
@@ -109,7 +109,7 @@ export const getExecutionState = async ({
 }: {
   executionId: string;
   spaceId: string;
-  workflowApi: WorkflowApi;
+  workflowApi: WorkflowExecutionReader;
 }): Promise<WorkflowExecutionState | null> => {
   const execution = await workflowApi.getWorkflowExecution(executionId, spaceId, {
     includeOutput: true,

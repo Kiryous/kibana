@@ -14,12 +14,11 @@ import { z } from '@kbn/zod/v4';
 import { platformCoreTools } from '@kbn/agent-builder-common/tools';
 import { WORKFLOW_YAML_ATTACHMENT_TYPE } from '@kbn/workflows/common/constants';
 import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 import type { AgentBuilderPluginSetup } from '@kbn/agent-builder-server';
 import { parseYamlToJSONWithoutValidation } from '@kbn/workflows-yaml';
 import deepEqual from 'fast-deep-equal';
 import { workflowTools } from '../../common/constants';
-
-type WorkflowsManagementApi = WorkflowsServerPluginSetup['management'];
 
 const clientDiagnosticSchema = z.object({
   severity: z.enum(['error', 'warning']),
@@ -57,7 +56,7 @@ const areWorkflowYamlsEquivalent = (left: string, right: string): boolean => {
   return left.trim() === right.trim();
 };
 
-const createWorkflowYamlAttachmentType = (api: WorkflowsManagementApi) => ({
+const createWorkflowYamlAttachmentType = (workflowsManagement: WorkflowsServerPluginSetup) => ({
   id: WORKFLOW_YAML_ATTACHMENT_TYPE,
   isReadonly: true,
   validate: (input: unknown) => {
@@ -78,7 +77,9 @@ const createWorkflowYamlAttachmentType = (api: WorkflowsManagementApi) => ({
     origin: string,
     context: AttachmentResolveContext
   ): Promise<WorkflowYamlData | undefined> => {
-    const workflow = await api.getWorkflow(origin, context.spaceId);
+    const workflow = await workflowsManagement
+      .getScopedClient(context.request)
+      .getWorkflow(origin, context.spaceId);
     if (!workflow) return undefined;
     return { yaml: workflow.yaml, workflowId: workflow.id, name: workflow.name };
   },
@@ -90,7 +91,16 @@ const createWorkflowYamlAttachmentType = (api: WorkflowsManagementApi) => ({
       return false;
     }
 
-    const workflow = await api.getWorkflow(attachment.origin, context.spaceId);
+    // A caller who can no longer read the workflow gets no fresh read, so the snapshot stays.
+    const workflow = await workflowsManagement
+      .getScopedClient(context.request)
+      .getWorkflow(attachment.origin, context.spaceId)
+      .catch((error: unknown) => {
+        if (error instanceof WorkflowForbiddenError) {
+          return null;
+        }
+        throw error;
+      });
     if (
       !workflow ||
       Date.parse(workflow.lastUpdatedAt) <= Date.parse(attachment.origin_snapshot_at)
@@ -111,7 +121,9 @@ const createWorkflowYamlAttachmentType = (api: WorkflowsManagementApi) => ({
       getRepresentation: async (): Promise<{ type: 'text'; value: string }> => {
         let validationSection = '';
         try {
-          const result = await api.validateWorkflow(data.yaml, context.spaceId, context.request);
+          const result = await workflowsManagement
+            .getScopedClient(context.request)
+            .validateWorkflow(data.yaml, context.spaceId);
           if (result.valid) {
             validationSection = '\n\nValidation: valid';
           } else {
@@ -181,10 +193,10 @@ const createWorkflowYamlAttachmentType = (api: WorkflowsManagementApi) => ({
 
 export function registerWorkflowYamlAttachment(
   agentBuilder: AgentBuilderPluginSetup,
-  api: WorkflowsManagementApi
+  workflowsManagement: WorkflowsServerPluginSetup
 ): void {
   agentBuilder.attachments.registerType(
-    createWorkflowYamlAttachmentType(api) as Parameters<
+    createWorkflowYamlAttachmentType(workflowsManagement) as Parameters<
       typeof agentBuilder.attachments.registerType
     >[0]
   );

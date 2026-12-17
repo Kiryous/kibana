@@ -17,8 +17,6 @@ import type {
   ContextEngineAgentBuilderStartDependencies,
 } from './types';
 
-type WorkflowsManagementApi = WorkflowsServerPluginSetup['management'];
-
 export const registerContextEngineAgentBuilderIntegration = ({
   coreSetup,
   agentBuilder,
@@ -29,7 +27,7 @@ export const registerContextEngineAgentBuilderIntegration = ({
     ContextEngineAgentBuilderPluginStart
   >;
   agentBuilder: AgentBuilderPluginSetup;
-  workflowsManagement: WorkflowsManagementApi;
+  workflowsManagement: WorkflowsServerPluginSetup;
 }): void => {
   registerAttachmentTypes(agentBuilder);
   registerContextEngineAgent(agentBuilder);
@@ -66,7 +64,8 @@ export const registerContextEngineAgentBuilderIntegration = ({
       const [, startDeps] = await coreSetup.getStartServices();
       return startDeps.security;
     },
-    getWorkflowsManagement: () => workflowsManagement,
+    getWorkflowsManagement: () => workflowsManagement.management,
+    getWorkflowsClient: workflowsManagement.getScopedClient,
     getContextEngineStart: async () => {
       const [, startDeps] = await coreSetup.getStartServices();
       return startDeps.contextEngine;

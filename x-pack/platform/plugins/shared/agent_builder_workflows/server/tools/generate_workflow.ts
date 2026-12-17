@@ -172,6 +172,7 @@ When the workflow is alert-triggered (\`type: alert\`), runtime alert data is ex
           request,
           spaceId,
           workflowsApi,
+          workflowsClient: workflowsManagement.getScopedClient(request),
         });
 
         const beforeYaml = sourceData?.yaml ?? '';

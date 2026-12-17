@@ -13,14 +13,19 @@ import { WORKFLOW_YAML_ATTACHMENT_TYPE } from '@kbn/workflows/common/constants';
 import type { AttachmentStateManager } from '@kbn/agent-builder-server/attachments';
 import { createSaveAutomationTool, normalizeSaveAutomationParams } from './tool';
 
-jest.mock('@kbn/agent-builder-tools-base/workflows', () => ({
-  hasWorkflowReadPrivilege: jest.fn().mockResolvedValue(true),
-  hasWorkflowExecutePrivilege: jest.fn().mockResolvedValue(true),
+// Each operation flag is read lazily, so a test can assert which privilege the tool consulted.
+const canReadWorkflow = jest.fn();
+const canExecuteWorkflow = jest.fn();
+const getWorkflowsClient = jest.fn(() => ({
+  getAuthorizedOperations: jest.fn(async () => ({
+    get read() {
+      return canReadWorkflow();
+    },
+    get execute() {
+      return canExecuteWorkflow();
+    },
+  })),
 }));
-
-const { hasWorkflowReadPrivilege, hasWorkflowExecutePrivilege } = jest.requireMock(
-  '@kbn/agent-builder-tools-base/workflows'
-);
 
 describe('save_automation tool', () => {
   const getWorkflowMock = jest.fn();
@@ -38,6 +43,7 @@ describe('save_automation tool', () => {
         ({
           getWorkflow: getWorkflowMock,
         } as never),
+      getWorkflowsClient: getWorkflowsClient as never,
     });
 
   const createAttachments = (): AttachmentStateManager =>
@@ -99,8 +105,8 @@ describe('save_automation tool', () => {
 
   beforeEach(() => {
     getWorkflowMock.mockReset();
-    hasWorkflowReadPrivilege.mockClear().mockResolvedValue(true);
-    hasWorkflowExecutePrivilege.mockClear().mockResolvedValue(true);
+    canReadWorkflow.mockClear().mockReturnValue(true);
+    canExecuteWorkflow.mockClear().mockReturnValue(true);
   });
 
   it('uses the expected tool id', () => {
@@ -189,7 +195,7 @@ describe('save_automation tool', () => {
   });
 
   it('does not resolve workflow names without read privilege', async () => {
-    hasWorkflowReadPrivilege.mockResolvedValue(false);
+    canReadWorkflow.mockReturnValue(false);
     const tool = createTool();
     getWorkflowMock.mockResolvedValue({ id: 'workflow-1', name: 'Secret Workflow' });
 
@@ -228,7 +234,7 @@ describe('save_automation tool', () => {
     });
 
     it('degrades to a plain save when the caller cannot execute workflows', async () => {
-      hasWorkflowExecutePrivilege.mockResolvedValue(false);
+      canExecuteWorkflow.mockReturnValue(false);
       const tool = createTool();
 
       const confirmation = await tool.confirmation?.getConfirmation?.(
@@ -292,7 +298,7 @@ describe('save_automation tool', () => {
     });
 
     it('does not mention enabling on a save that is not running anything', async () => {
-      hasWorkflowExecutePrivilege.mockResolvedValue(false);
+      canExecuteWorkflow.mockReturnValue(false);
       const tool = createTool();
 
       const confirmation = await tool.confirmation?.getConfirmation?.(
@@ -316,7 +322,7 @@ describe('save_automation tool', () => {
         })
       );
 
-      expect(hasWorkflowExecutePrivilege).not.toHaveBeenCalled();
+      expect(canExecuteWorkflow).not.toHaveBeenCalled();
     });
   });
 
@@ -445,7 +451,7 @@ describe('save_automation tool', () => {
     });
 
     it('names the target by id when the workflow name cannot be read', async () => {
-      hasWorkflowReadPrivilege.mockResolvedValue(false);
+      canReadWorkflow.mockReturnValue(false);
       const tool = createTool();
 
       const confirmation = await tool.confirmation?.getConfirmation?.(

@@ -8,6 +8,7 @@
 import type { KibanaRequest } from '@kbn/core-http-server';
 import { ExecutionStatus } from '@kbn/workflows';
 import { platformCoreTools } from '@kbn/agent-builder-common';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 import { getWorkflowExecutionStatusTool } from './get_workflow_execution_status';
 
 jest.mock('@kbn/agent-builder-tools-base/workflows', () => ({
@@ -16,26 +17,15 @@ jest.mock('@kbn/agent-builder-tools-base/workflows', () => ({
 
 const { getExecutionState } = jest.requireMock('@kbn/agent-builder-tools-base/workflows');
 
-const createWorkflowsManagement = () => ({
-  management: {
-    getWorkflowExecution: jest.fn(),
-  },
-});
+class TestForbiddenError extends WorkflowForbiddenError {}
 
-const createSecurity = (hasAllRequested = true) => ({
-  authz: {
-    actions: { api: { get: jest.fn((priv: string) => `api:${priv}`) } },
-    checkPrivilegesWithRequest: jest.fn().mockReturnValue({
-      atSpace: jest.fn().mockResolvedValue({ hasAllRequested }),
-    }),
-  },
-});
+const createWorkflowsManagement = () => {
+  const scopedClient = { getWorkflowExecution: jest.fn() };
+  return { scopedClient, getScopedClient: jest.fn(() => scopedClient) };
+};
 
-const buildTool = (wm: ReturnType<typeof createWorkflowsManagement>, hasAllRequested = true) =>
-  getWorkflowExecutionStatusTool({
-    workflowsManagement: wm as any,
-    getSecurity: () => createSecurity(hasAllRequested) as any,
-  });
+const buildTool = (wm: ReturnType<typeof createWorkflowsManagement>) =>
+  getWorkflowExecutionStatusTool({ workflowsManagement: wm as any });
 
 const mockContext = {
   spaceId: 'default',
@@ -53,7 +43,8 @@ describe('getWorkflowExecutionStatusTool', () => {
   });
 
   it('should return the execution state when the caller has readExecution', async () => {
-    const tool = buildTool(createWorkflowsManagement());
+    const wm = createWorkflowsManagement();
+    const tool = buildTool(wm);
     const execution = {
       execution_id: 'exec-1',
       status: ExecutionStatus.COMPLETED,
@@ -63,15 +54,23 @@ describe('getWorkflowExecutionStatusTool', () => {
 
     const result = await tool.handler({ executionId: 'exec-1' }, mockContext as any);
 
+    expect(wm.getScopedClient).toHaveBeenCalledWith(mockContext.request);
+    expect(getExecutionState).toHaveBeenCalledWith({
+      executionId: 'exec-1',
+      spaceId: 'default',
+      workflowApi: wm.scopedClient,
+    });
     expect(result).toEqual({ results: [{ type: 'other', data: { execution } }] });
   });
 
-  it('should not read the execution and return not-found when the caller lacks readExecution', async () => {
-    const tool = buildTool(createWorkflowsManagement(), false);
+  it('should return not-found when the caller lacks readExecution', async () => {
+    const tool = buildTool(createWorkflowsManagement());
+    getExecutionState.mockRejectedValue(
+      new TestForbiddenError('The workflowsManagement readExecution privilege is required.')
+    );
 
     const result = await tool.handler({ executionId: 'exec-1' }, mockContext as any);
 
-    expect(getExecutionState).not.toHaveBeenCalled();
     expect(result).toEqual({
       results: [
         {

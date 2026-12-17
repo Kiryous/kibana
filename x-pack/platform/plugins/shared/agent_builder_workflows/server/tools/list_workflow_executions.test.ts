@@ -7,6 +7,7 @@
 
 import type { KibanaRequest } from '@kbn/core-http-server';
 import { platformCoreTools } from '@kbn/agent-builder-common';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 import { listWorkflowExecutionsTool } from './list_workflow_executions';
 
 const mockExecution = {
@@ -24,31 +25,22 @@ const mockExecution = {
   error: null,
 };
 
-const createWorkflowsManagement = () => ({
-  management: {
+class TestForbiddenError extends WorkflowForbiddenError {}
+
+const createWorkflowsManagement = () => {
+  const scopedClient = {
     getWorkflowExecutions: jest.fn().mockResolvedValue({
       results: [mockExecution],
       total: 1,
       page: 1,
       size: 10,
     }),
-  },
-});
+  };
+  return { scopedClient, getScopedClient: jest.fn(() => scopedClient) };
+};
 
-const createSecurity = (hasAllRequested = true) => ({
-  authz: {
-    actions: { api: { get: jest.fn((priv: string) => `api:${priv}`) } },
-    checkPrivilegesWithRequest: jest.fn().mockReturnValue({
-      atSpace: jest.fn().mockResolvedValue({ hasAllRequested }),
-    }),
-  },
-});
-
-const buildTool = (wm: ReturnType<typeof createWorkflowsManagement>, hasAllRequested = true) =>
-  listWorkflowExecutionsTool({
-    workflowsManagement: wm as any,
-    getSecurity: () => createSecurity(hasAllRequested) as any,
-  });
+const buildTool = (wm: ReturnType<typeof createWorkflowsManagement>) =>
+  listWorkflowExecutionsTool({ workflowsManagement: wm as any });
 
 const mockContext = {
   spaceId: 'default',
@@ -71,7 +63,7 @@ describe('listWorkflowExecutionsTool', () => {
 
     await tool.handler({}, mockContext as any);
 
-    expect(wm.management.getWorkflowExecutions).toHaveBeenCalledWith(
+    expect(wm.scopedClient.getWorkflowExecutions).toHaveBeenCalledWith(
       { workflowId: undefined, statuses: undefined, page: 1, size: 10, omitStepRuns: true },
       'default'
     );
@@ -83,7 +75,7 @@ describe('listWorkflowExecutionsTool', () => {
 
     await tool.handler({ workflowId: 'wf-abc' }, mockContext as any);
 
-    expect(wm.management.getWorkflowExecutions).toHaveBeenCalledWith(
+    expect(wm.scopedClient.getWorkflowExecutions).toHaveBeenCalledWith(
       expect.objectContaining({ workflowId: 'wf-abc' }),
       'default'
     );
@@ -95,7 +87,7 @@ describe('listWorkflowExecutionsTool', () => {
 
     await tool.handler({ statuses: ['failed'] }, mockContext as any);
 
-    expect(wm.management.getWorkflowExecutions).toHaveBeenCalledWith(
+    expect(wm.scopedClient.getWorkflowExecutions).toHaveBeenCalledWith(
       expect.objectContaining({ statuses: ['failed'] }),
       'default'
     );
@@ -107,7 +99,7 @@ describe('listWorkflowExecutionsTool', () => {
 
     await tool.handler({ limit: 25, page: 2 }, mockContext as any);
 
-    expect(wm.management.getWorkflowExecutions).toHaveBeenCalledWith(
+    expect(wm.scopedClient.getWorkflowExecutions).toHaveBeenCalledWith(
       expect.objectContaining({ size: 25, page: 2 }),
       'default'
     );
@@ -150,7 +142,7 @@ describe('listWorkflowExecutionsTool', () => {
 
   it('should return an error result when the API throws', async () => {
     const wm = createWorkflowsManagement();
-    wm.management.getWorkflowExecutions.mockRejectedValue(new Error('ES unavailable'));
+    wm.scopedClient.getWorkflowExecutions.mockRejectedValue(new Error('ES unavailable'));
     const tool = buildTool(wm);
 
     const result = await tool.handler({}, mockContext as any);
@@ -165,13 +157,16 @@ describe('listWorkflowExecutionsTool', () => {
     });
   });
 
-  it('should not read executions and return an empty list when the caller lacks readExecution', async () => {
+  it('should return an empty list when the caller lacks readExecution', async () => {
     const wm = createWorkflowsManagement();
-    const tool = buildTool(wm, false);
+    wm.scopedClient.getWorkflowExecutions.mockRejectedValue(
+      new TestForbiddenError('The workflowsManagement readExecution privilege is required.')
+    );
+    const tool = buildTool(wm);
 
     const result = await tool.handler({}, mockContext as any);
 
-    expect(wm.management.getWorkflowExecutions).not.toHaveBeenCalled();
+    expect(wm.getScopedClient).toHaveBeenCalledWith(mockContext.request);
     const data = ((result as any).results[0] as any).data;
     expect(data.executions).toEqual([]);
     expect(data.total).toBe(0);
@@ -179,7 +174,7 @@ describe('listWorkflowExecutionsTool', () => {
 
   it('should return an empty list when no executions exist', async () => {
     const wm = createWorkflowsManagement();
-    wm.management.getWorkflowExecutions.mockResolvedValue({
+    wm.scopedClient.getWorkflowExecutions.mockResolvedValue({
       results: [],
       total: 0,
       page: 1,

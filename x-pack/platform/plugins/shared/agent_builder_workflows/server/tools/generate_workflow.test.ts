@@ -23,6 +23,7 @@ const generateWorkflowMock = generateWorkflow as jest.MockedFunction<typeof gene
 describe('generateWorkflowTool', () => {
   const workflowsManagement = {
     management: { __mock: 'workflowsApi' },
+    getScopedClient: jest.fn(() => ({ __mock: 'workflowsClient' })),
   } as any;
 
   const aiTelemetryClient = {

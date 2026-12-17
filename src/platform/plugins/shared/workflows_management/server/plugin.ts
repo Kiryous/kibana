@@ -24,6 +24,7 @@ import {
   createManagedWorkflowsSystemApiProvider,
   createWorkflowsClientProvider,
 } from './client/workflows_client';
+import { createWorkflowsScopedClientFactory } from './client/workflows_scoped_client';
 import type { WorkflowsManagementConfig } from './config';
 import {
   getWorkflowsConnectorAdapter,
@@ -133,6 +134,11 @@ export class WorkflowsPlugin
 
     return {
       management: api,
+      getScopedClient: createWorkflowsScopedClientFactory({
+        api,
+        audit,
+        getSecurity: async () => (await core.getStartServices())[1].security,
+      }),
     };
   }
 

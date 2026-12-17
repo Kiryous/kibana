@@ -10,7 +10,10 @@ import type { KibanaRequest } from '@kbn/core-http-server';
 import type { ScopedModel } from '@kbn/agent-builder-server';
 import type { ToolCall } from '@kbn/agent-builder-genai-utils/langchain';
 import type { WorkflowYaml } from '@kbn/workflows';
-import type { WorkflowsManagementApi } from '@kbn/workflows-management-plugin/server';
+import type {
+  WorkflowsManagementApi,
+  WorkflowsScopedClient,
+} from '@kbn/workflows-management-plugin/server';
 
 /**
  * Public options for {@link generateWorkflow}.
@@ -43,8 +46,10 @@ export interface GenerateWorkflowDeps {
   logger: Logger;
   request: KibanaRequest;
   spaceId: string;
-  /** Workflows-management API for connector and validation lookups. */
+  /** Workflows-management API for connector and step definition lookups. */
   workflowsApi: WorkflowsManagementApi;
+  /** Client scoped to `request`, used for privilege-checked validation. */
+  workflowsClient: WorkflowsScopedClient;
 }
 
 export type GenerateWorkflowParams = GenerateWorkflowOptions & GenerateWorkflowDeps;

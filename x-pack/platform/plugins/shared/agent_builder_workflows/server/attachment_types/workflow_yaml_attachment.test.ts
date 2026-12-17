@@ -11,9 +11,10 @@ import type { VersionedAttachment } from '@kbn/agent-builder-common/attachments'
 import { WORKFLOW_YAML_ATTACHMENT_TYPE } from '@kbn/workflows/common/constants';
 import { workflowTools } from '../../common/constants';
 import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 import type { AgentBuilderPluginSetup } from '@kbn/agent-builder-server';
 
-type WorkflowsManagementApi = WorkflowsServerPluginSetup['management'];
+class TestForbiddenError extends WorkflowForbiddenError {}
 
 interface WorkflowYamlAttachmentData {
   yaml: string;
@@ -30,14 +31,14 @@ interface RegisteredAttachmentType {
   ) => { valid: true; data: unknown } | { valid: false; error: string };
   resolve: (
     origin: string,
-    context: { spaceId: string }
+    context: { spaceId: string; request?: unknown }
   ) => Promise<{ yaml: string; workflowId: string; name: string } | undefined>;
   isStale: (
     attachment: VersionedAttachment<
       typeof WORKFLOW_YAML_ATTACHMENT_TYPE,
       WorkflowYamlAttachmentData
     >,
-    context: { spaceId: string }
+    context: { spaceId: string; request?: unknown }
   ) => Promise<boolean>;
   format: (
     attachment: {
@@ -54,7 +55,15 @@ interface RegisteredAttachmentType {
   getAgentDescription: () => string;
 }
 
-const registerAndCapture = (api: Partial<WorkflowsManagementApi> = {}) => {
+const registerAndCapture = ({
+  getWorkflow,
+  validateWorkflow,
+  getScopedClient = jest.fn(() => ({ getWorkflow, validateWorkflow })),
+}: {
+  getWorkflow?: jest.Mock;
+  validateWorkflow?: jest.Mock;
+  getScopedClient?: jest.Mock;
+} = {}) => {
   let registeredType: RegisteredAttachmentType | undefined;
   const mockAgentBuilder = {
     attachments: {
@@ -64,7 +73,9 @@ const registerAndCapture = (api: Partial<WorkflowsManagementApi> = {}) => {
     },
   } as unknown as AgentBuilderPluginSetup;
 
-  registerWorkflowYamlAttachment(mockAgentBuilder, api as WorkflowsManagementApi);
+  registerWorkflowYamlAttachment(mockAgentBuilder, {
+    getScopedClient,
+  } as unknown as WorkflowsServerPluginSetup);
   return registeredType!;
 };
 
@@ -143,6 +154,28 @@ describe('workflow_yaml_attachment', () => {
       await expect(type.resolve('missing', { spaceId: 'default' })).resolves.toBeUndefined();
       expect(getWorkflow).toHaveBeenCalledWith('missing', 'default');
     });
+
+    it('reads the workflow with a client scoped to the caller request', async () => {
+      const getWorkflow = jest.fn().mockResolvedValue({ id: 'w1', yaml: 'y', name: 'n' });
+      const getScopedClient = jest.fn(() => ({ getWorkflow }));
+      const type = registerAndCapture({ getScopedClient });
+      const request = { headers: {} };
+
+      await type.resolve('w1', { spaceId: 'default', request });
+
+      expect(getScopedClient).toHaveBeenCalledWith(request);
+    });
+
+    it('rejects when the caller lacks the Workflows read privilege', async () => {
+      const getWorkflow = jest
+        .fn()
+        .mockRejectedValue(new TestForbiddenError('read privilege is required'));
+      const type = registerAndCapture({ getWorkflow });
+
+      await expect(type.resolve('w1', { spaceId: 'default' })).rejects.toBeInstanceOf(
+        TestForbiddenError
+      );
+    });
   });
 
   describe('isStale', () => {
@@ -182,6 +215,17 @@ steps:
       await expect(type.isStale(attachment, { spaceId: 'default' })).resolves.toBe(false);
     });
 
+    it('returns false when the caller lacks the Workflows read privilege', async () => {
+      const getWorkflow = jest
+        .fn()
+        .mockRejectedValue(new TestForbiddenError('read privilege is required'));
+      const type = registerAndCapture({ getWorkflow });
+
+      await expect(
+        type.isStale(createWorkflowAttachment('name: Original workflow'), { spaceId: 'default' })
+      ).resolves.toBe(false);
+    });
+
     it('returns true when the persisted workflow YAML has changed', async () => {
       const getWorkflow = jest.fn().mockResolvedValue({
         id: 'workflow-1',
@@ -218,7 +262,7 @@ steps:
       );
       const result = await getRepresentation();
 
-      expect(validateWorkflow).toHaveBeenCalledWith('version: "1"', 'default', request);
+      expect(validateWorkflow).toHaveBeenCalledWith('version: "1"', 'default');
       expect(result.value).toContain('Validation: valid');
     });
 
@@ -245,7 +289,7 @@ steps:
       );
       const result = await getRepresentation();
 
-      expect(validateWorkflow).toHaveBeenCalledWith('version: "1"', 'default', {});
+      expect(validateWorkflow).toHaveBeenCalledWith('version: "1"', 'default');
       expect(result.type).toBe('text');
       expect(result.value).toContain('```yaml\nversion: "1"\n```');
       expect(result.value).toContain('Validation errors (1)');

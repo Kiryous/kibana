@@ -6,6 +6,8 @@
  */
 
 import { ATTACHMENT_REF_ACTOR } from '@kbn/agent-builder-common/attachments';
+import type { KibanaRequest } from '@kbn/core-http-server';
+import type { WorkflowsScopedClient } from '@kbn/workflows-management-plugin/server';
 import { httpServerMock } from '@kbn/core-http-server-mocks';
 import { loggingSystemMock } from '@kbn/core/server/mocks';
 import { AI_INDEX_ATTACHMENT_TYPE } from '../../../../common/agent_builder_attachments';
@@ -29,20 +31,32 @@ jest.mock('../../assert_context_engine_write_access', () => ({
 }));
 
 jest.mock('@kbn/agent-builder-tools-base/workflows', () => ({
-  hasWorkflowReadPrivilege: jest.fn().mockResolvedValue(true),
-  hasWorkflowCreatePrivilege: jest.fn().mockResolvedValue(true),
-  hasWorkflowUpdatePrivilege: jest.fn().mockResolvedValue(true),
-  hasWorkflowExecutePrivilege: jest.fn().mockResolvedValue(true),
   executeWorkflow: jest.fn(),
 }));
 
-const {
-  hasWorkflowReadPrivilege,
-  hasWorkflowCreatePrivilege,
-  hasWorkflowUpdatePrivilege,
-  hasWorkflowExecutePrivilege,
-  executeWorkflow,
-} = jest.requireMock('@kbn/agent-builder-tools-base/workflows');
+const { executeWorkflow } = jest.requireMock('@kbn/agent-builder-tools-base/workflows');
+
+// Each operation flag is read lazily, so a test can assert which privilege the handler consulted.
+const canReadWorkflow = jest.fn();
+const canCreateWorkflow = jest.fn();
+const canUpdateWorkflow = jest.fn();
+const canExecuteWorkflow = jest.fn();
+const getWorkflowsClient = jest.fn(() => ({
+  getAuthorizedOperations: jest.fn(async () => ({
+    get read() {
+      return canReadWorkflow();
+    },
+    get create() {
+      return canCreateWorkflow();
+    },
+    get update() {
+      return canUpdateWorkflow();
+    },
+    get execute() {
+      return canExecuteWorkflow();
+    },
+  })),
+})) as unknown as (request: KibanaRequest) => WorkflowsScopedClient;
 
 const WORKFLOW_ATTACHMENT_ID = 'workflow-attachment-1';
 const WORKFLOW_YAML = 'name: pilot\nsteps: []';
@@ -177,10 +191,10 @@ describe('saveAutomationHandler', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    hasWorkflowReadPrivilege.mockResolvedValue(true);
-    hasWorkflowCreatePrivilege.mockResolvedValue(true);
-    hasWorkflowUpdatePrivilege.mockResolvedValue(true);
-    hasWorkflowExecutePrivilege.mockResolvedValue(true);
+    canReadWorkflow.mockReturnValue(true);
+    canCreateWorkflow.mockReturnValue(true);
+    canUpdateWorkflow.mockReturnValue(true);
+    canExecuteWorkflow.mockReturnValue(true);
     executeWorkflow.mockResolvedValue({
       success: true,
       execution: { execution_id: 'exec-1' },
@@ -214,10 +228,11 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
-    expect(hasWorkflowCreatePrivilege).toHaveBeenCalled();
+    expect(canCreateWorkflow).toHaveBeenCalled();
     // The draft names itself 'pilot-workflow', but supplying that id on create turns a clash with
     // any other space — or a soft-deleted tombstone — into a conflict that fails the save. The
     // server derives an id from the workflow name and disambiguates it instead.
@@ -261,6 +276,7 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
@@ -269,7 +285,7 @@ describe('saveAutomationHandler', () => {
       'default',
       { type: 'workflow', value: 'wf-persisted' }
     );
-    expect(hasWorkflowUpdatePrivilege).toHaveBeenCalled();
+    expect(canUpdateWorkflow).toHaveBeenCalled();
     expect(workflowsManagement.updateWorkflow).toHaveBeenCalledWith(
       'wf-persisted',
       { yaml: WORKFLOW_YAML },
@@ -299,6 +315,7 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
@@ -329,10 +346,11 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
-    expect(hasWorkflowReadPrivilege).toHaveBeenCalled();
+    expect(canReadWorkflow).toHaveBeenCalled();
     expect(aiIndexService.assertCanAcceptAutomation).toHaveBeenCalledWith(
       'my-ai-index',
       'marketing',
@@ -362,6 +380,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       });
 
@@ -454,7 +473,7 @@ describe('saveAutomationHandler', () => {
       // Reached by attaching an already-saved workflow, where nothing else on the path needs the
       // update privilege — so enabling would be the one write the caller was never checked for.
       workflowsManagement.getWorkflow.mockResolvedValue({ id: 'wf-existing', enabled: false });
-      hasWorkflowUpdatePrivilege.mockResolvedValue(false);
+      canUpdateWorkflow.mockReturnValue(false);
 
       const result = await save({ workflowId: 'wf-existing', run: true });
 
@@ -468,7 +487,7 @@ describe('saveAutomationHandler', () => {
     });
 
     it('keeps the save when the caller cannot execute workflows', async () => {
-      hasWorkflowExecutePrivilege.mockResolvedValue(false);
+      canExecuteWorkflow.mockReturnValue(false);
 
       const result = await save({ workflowAttachmentId: WORKFLOW_ATTACHMENT_ID, run: true });
 
@@ -534,6 +553,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       });
 
@@ -545,7 +565,7 @@ describe('saveAutomationHandler', () => {
     it('replaces the named workflow rather than saving another one beside it', async () => {
       const result = await overwrite(createAttachmentStateManager());
 
-      expect(hasWorkflowUpdatePrivilege).toHaveBeenCalled();
+      expect(canUpdateWorkflow).toHaveBeenCalled();
       expect(workflowsManagement.updateWorkflow).toHaveBeenCalledWith(
         'wf-persisted',
         { yaml: REPLACEMENT_YAML },
@@ -662,7 +682,7 @@ describe('saveAutomationHandler', () => {
     });
 
     it('rejects when the caller cannot update the workflow it named', async () => {
-      hasWorkflowUpdatePrivilege.mockResolvedValue(false);
+      canUpdateWorkflow.mockReturnValue(false);
 
       await expect(overwrite(createAttachmentStateManager())).rejects.toThrow(
         /Unauthorized to update workflow 'wf-persisted'/
@@ -684,13 +704,14 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toThrow(/Workflow 'wf-missing' was not found/);
   });
 
   it('rejects when the caller lacks workflow read privilege', async () => {
-    hasWorkflowReadPrivilege.mockResolvedValue(false);
+    canReadWorkflow.mockReturnValue(false);
 
     await expect(
       saveAutomationHandler({
@@ -702,13 +723,14 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toThrow(/Unauthorized to reference workflow 'wf-new'/);
   });
 
   it('rejects when the caller lacks workflow create privilege', async () => {
-    hasWorkflowCreatePrivilege.mockResolvedValue(false);
+    canCreateWorkflow.mockReturnValue(false);
 
     await expect(
       saveAutomationHandler({
@@ -720,13 +742,14 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toThrow(/Unauthorized to create a workflow/);
   });
 
   it('rejects when the caller lacks workflow update privilege', async () => {
-    hasWorkflowUpdatePrivilege.mockResolvedValue(false);
+    canUpdateWorkflow.mockReturnValue(false);
 
     await expect(
       saveAutomationHandler({
@@ -738,6 +761,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toThrow(/Unauthorized to update workflow 'wf-persisted'/);
@@ -759,6 +783,7 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
@@ -793,6 +818,7 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
@@ -817,6 +843,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toBeInstanceOf(AiIndexManagedError);
@@ -847,6 +874,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toThrow(/maximum number of automations/);
@@ -872,6 +900,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toBeInstanceOf(AiIndexManagedError);
@@ -894,6 +923,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toBeInstanceOf(AiIndexManagedError);
@@ -919,10 +949,11 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
-    expect(hasWorkflowCreatePrivilege).toHaveBeenCalled();
+    expect(canCreateWorkflow).toHaveBeenCalled();
     expect(workflowsManagement.createWorkflow).toHaveBeenCalledWith(
       { yaml: WORKFLOW_YAML },
       'default',
@@ -950,6 +981,7 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
@@ -980,6 +1012,7 @@ describe('saveAutomationHandler', () => {
       getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
       getCoreStart,
       getSecurityStart,
+      getWorkflowsClient,
       getWorkflowsManagement: () => workflowsManagement as never,
     });
 
@@ -1005,6 +1038,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toBeInstanceOf(AiIndexManagedError);
@@ -1028,6 +1062,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toThrow(/Provide either workflowAttachmentId, workflowYaml or workflowId/);
@@ -1049,6 +1084,7 @@ describe('saveAutomationHandler', () => {
         getAiIndexService: async () => aiIndexService as unknown as AiIndexService,
         getCoreStart,
         getSecurityStart,
+        getWorkflowsClient,
         getWorkflowsManagement: () => workflowsManagement as never,
       })
     ).rejects.toBeInstanceOf(AiIndexManagedError);

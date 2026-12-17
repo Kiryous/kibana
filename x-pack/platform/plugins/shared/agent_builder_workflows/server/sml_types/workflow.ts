@@ -14,8 +14,6 @@ import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugi
 import { WORKFLOW_INDEX_NAME } from '@kbn/workflows';
 import type { WorkflowProperties } from '@kbn/workflows-management-plugin/server/storage/workflow_storage';
 
-type WorkflowsManagementApi = WorkflowsServerPluginSetup['management'];
-
 const indexPattern = `${WORKFLOW_INDEX_NAME}-*`;
 
 const buildSearchContent = (source: WorkflowProperties): string => {
@@ -29,7 +27,9 @@ const buildSearchContent = (source: WorkflowProperties): string => {
   return parts.filter(Boolean).join('\n');
 };
 
-export const createWorkflowSmlType = (api: WorkflowsManagementApi): SmlTypeDefinition => ({
+export const createWorkflowSmlType = (
+  workflowsManagement: WorkflowsServerPluginSetup
+): SmlTypeDefinition => ({
   id: WORKFLOW_KI_TYPE,
   fetchFrequency: () => '30m',
 
@@ -123,7 +123,9 @@ export const createWorkflowSmlType = (api: WorkflowsManagementApi): SmlTypeDefin
   getPermissions: () => kibanaPermissions({ kiType: WORKFLOW_KI_TYPE }),
 
   toAttachment: async (item, context) => {
-    const workflow = await api.getWorkflow(getSmlOriginId(item), context.spaceId);
+    const workflow = await workflowsManagement
+      .getScopedClient(context.request)
+      .getWorkflow(getSmlOriginId(item), context.spaceId);
     if (!workflow) return undefined;
 
     return {

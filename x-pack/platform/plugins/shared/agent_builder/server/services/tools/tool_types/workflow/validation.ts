@@ -5,19 +5,29 @@
  * 2.0.
  */
 
-import { createBadRequestError } from '@kbn/agent-builder-common';
-import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import { createBadRequestError, createForbiddenError } from '@kbn/agent-builder-common';
+import type { WorkflowsScopedClient } from '@kbn/workflows-management-plugin/server';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 
 export const validateWorkflowId = async ({
-  workflows,
+  workflowsClient,
   workflowId,
   spaceId,
 }: {
-  workflows: WorkflowsServerPluginSetup;
+  workflowsClient: WorkflowsScopedClient;
   workflowId: string;
   spaceId: string;
 }) => {
-  const workflow = await workflows.management.getWorkflow(workflowId, spaceId);
+  const workflow = await workflowsClient
+    .getWorkflow(workflowId, spaceId)
+    .catch((error: unknown) => {
+      if (error instanceof WorkflowForbiddenError) {
+        throw createForbiddenError(
+          `Unauthorized to reference workflow '${workflowId}'. ${error.message}`
+        );
+      }
+      throw error;
+    });
   if (!workflow) {
     throw createBadRequestError(`Workflow '${workflowId}' not found`);
   }

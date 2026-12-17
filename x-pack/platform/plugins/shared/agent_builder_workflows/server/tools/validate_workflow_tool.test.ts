@@ -35,21 +35,24 @@ describe('registerValidateWorkflowTool', () => {
       },
     } as any;
 
-    registerValidateWorkflowTool(agentBuilder, mockApi);
+    registerValidateWorkflowTool(agentBuilder, {
+      management: {},
+      getScopedClient: jest.fn(() => mockApi),
+    } as any);
   });
 
   it('registers with correct id', () => {
     expect(registeredTool.id).toBe('platform.workflows.validate_workflow');
   });
 
-  it('calls api.validateWorkflow with yaml, spaceId, request', async () => {
+  it('validates with a client scoped to the request', async () => {
     const yaml = `version: '1'\nname: test\nenabled: true\ntriggers:\n  - type: manual\nsteps:\n  - name: log\n    type: console\n    with:\n      message: test\n`;
     const context = { spaceId: 'default', request: { headers: { foo: 'bar' } } } as any;
 
     await invokeHandler(registeredTool, { yaml }, context);
 
     expect(mockApi.validateWorkflow).toHaveBeenCalledTimes(1);
-    expect(mockApi.validateWorkflow).toHaveBeenCalledWith(yaml, 'default', context.request);
+    expect(mockApi.validateWorkflow).toHaveBeenCalledWith(yaml, 'default');
   });
 
   it('returns results in expected shape', async () => {

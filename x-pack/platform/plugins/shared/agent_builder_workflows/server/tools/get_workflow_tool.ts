@@ -7,18 +7,15 @@
 
 import { ATTACHMENT_REF_ACTOR } from '@kbn/agent-builder-common/attachments';
 import { ToolType } from '@kbn/agent-builder-common';
-import { hasWorkflowReadPrivilege } from '@kbn/agent-builder-tools-base/workflows';
 import { errorResult, otherResult } from '@kbn/agent-builder-genai-utils/tools/utils/results';
 import type { AttachmentStateManager } from '@kbn/agent-builder-server/attachments';
 import type { AgentBuilderPluginSetup } from '@kbn/agent-builder-server';
-import type { SecurityPluginStart } from '@kbn/security-plugin-types-server';
 import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 import { workflowIdSchema } from '@kbn/workflows-management-plugin/common/lib/workflow_id_schema';
 import { WORKFLOW_YAML_ATTACHMENT_TYPE } from '@kbn/workflows/common/constants';
 import { z } from '@kbn/zod/v4';
 import { workflowTools } from '../../common/constants';
-
-type WorkflowsManagementApi = WorkflowsServerPluginSetup['management'];
 
 interface SavedWorkflowSnapshot {
   id: string;
@@ -75,8 +72,7 @@ export const attachSavedWorkflowToConversation = async ({
 
 export function registerGetWorkflowTool(
   agentBuilder: AgentBuilderPluginSetup,
-  api: WorkflowsManagementApi,
-  getSecurity: () => SecurityPluginStart | undefined
+  workflowsManagement: WorkflowsServerPluginSetup
 ): void {
   agentBuilder.tools.register({
     id: workflowTools.getWorkflow,
@@ -123,23 +119,21 @@ from an automation list directly to \`generate_workflow\` unless it was attached
     }),
     tags: ['workflows', 'yaml'],
     handler: async ({ workflowId, includeYaml, attach }, { spaceId, request, attachments }) => {
-      const canRead = await hasWorkflowReadPrivilege({
-        security: getSecurity(),
-        request,
-        spaceId,
-      });
-
-      if (!canRead) {
-        return {
-          results: [
-            errorResult(
-              `Unauthorized to read workflow '${workflowId}'. The workflowsManagement read privilege is required.`
-            ),
-          ],
-        };
+      let workflow;
+      try {
+        workflow = await workflowsManagement
+          .getScopedClient(request)
+          .getWorkflow(workflowId, spaceId);
+      } catch (error) {
+        if (error instanceof WorkflowForbiddenError) {
+          return {
+            results: [
+              errorResult(`Unauthorized to read workflow '${workflowId}'. ${error.message}`),
+            ],
+          };
+        }
+        throw error;
       }
-
-      const workflow = await api.getWorkflow(workflowId, spaceId);
 
       if (!workflow) {
         return {

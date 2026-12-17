@@ -10,7 +10,10 @@ import { extractTextContent, extractToolCalls } from '@kbn/agent-builder-genai-u
 import type { Logger } from '@kbn/logging';
 import type { KibanaRequest } from '@kbn/core-http-server';
 import type { ScopedModel } from '@kbn/agent-builder-server';
-import type { WorkflowsManagementApi } from '@kbn/workflows-management-plugin/server';
+import type {
+  WorkflowsManagementApi,
+  WorkflowsScopedClient,
+} from '@kbn/workflows-management-plugin/server';
 import {
   prefetchConnectors,
   prefetchStepDefinitions,
@@ -26,12 +29,19 @@ import type { Action } from './types';
 export interface CreateGraphArgs {
   model: ScopedModel;
   api: WorkflowsManagementApi;
+  workflowsClient: WorkflowsScopedClient;
   request: KibanaRequest;
   spaceId: string;
   logger: Logger;
 }
 
-export const createGenerateWorkflowGraph = ({ model, api, request, spaceId }: CreateGraphArgs) => {
+export const createGenerateWorkflowGraph = ({
+  model,
+  api,
+  workflowsClient,
+  request,
+  spaceId,
+}: CreateGraphArgs) => {
   const tools = buildBoundTools();
   const modelWithTools = model.chatModel.bindTools(tools);
   const dispatchDeps = { api, spaceId, request };
@@ -86,7 +96,7 @@ export const createGenerateWorkflowGraph = ({ model, api, request, spaceId }: Cr
 
       let perEditValidation: { valid: boolean; errors: string[] } | undefined;
       if (isEditToolName(call.toolName) && yamlChanged) {
-        const validation = await validateGeneratedYaml(yaml, dispatchDeps);
+        const validation = await validateGeneratedYaml(yaml, { workflowsClient, spaceId });
         perEditValidation = { valid: validation.valid, errors: validation.errors };
       }
 
@@ -107,7 +117,7 @@ export const createGenerateWorkflowGraph = ({ model, api, request, spaceId }: Cr
   };
 
   const validateNode = async (state: StateType): Promise<Partial<StateType>> => {
-    const validation = await validateGeneratedYaml(state.yaml, dispatchDeps);
+    const validation = await validateGeneratedYaml(state.yaml, { workflowsClient, spaceId });
     const nextAttempts = state.validationAttempts + 1;
 
     return {

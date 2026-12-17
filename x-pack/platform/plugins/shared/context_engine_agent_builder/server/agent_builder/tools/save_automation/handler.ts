@@ -6,18 +6,15 @@
  */
 
 import { ATTACHMENT_REF_ACTOR, getLatestVersion } from '@kbn/agent-builder-common/attachments';
-import {
-  executeWorkflow,
-  hasWorkflowCreatePrivilege,
-  hasWorkflowExecutePrivilege,
-  hasWorkflowReadPrivilege,
-  hasWorkflowUpdatePrivilege,
-} from '@kbn/agent-builder-tools-base/workflows';
+import { executeWorkflow } from '@kbn/agent-builder-tools-base/workflows';
 import type { AttachmentStateManager } from '@kbn/agent-builder-server/attachments';
 import type { CoreStart, Logger } from '@kbn/core/server';
 import type { KibanaRequest } from '@kbn/core-http-server';
 import type { SecurityPluginStart } from '@kbn/security-plugin/server';
-import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import type {
+  WorkflowsScopedClient,
+  WorkflowsServerPluginSetup,
+} from '@kbn/workflows-management-plugin/server';
 import { parseYamlToJSONWithoutValidation } from '@kbn/workflows-yaml';
 import type { AiIndexService } from '@kbn/context-engine-plugin/server/ai_indices/service';
 import {
@@ -275,17 +272,16 @@ const assertWorkflowReadAccess = async ({
   workflowId,
   spaceId,
   request,
-  getSecurityStart,
+  getWorkflowsClient,
   workflowsManagement,
 }: {
   workflowId: string;
   spaceId: string;
   request: KibanaRequest;
-  getSecurityStart: () => Promise<SecurityPluginStart | undefined>;
+  getWorkflowsClient: (request: KibanaRequest) => WorkflowsScopedClient;
   workflowsManagement: WorkflowsManagementApi;
 }): Promise<void> => {
-  const security = await getSecurityStart();
-  const canRead = await hasWorkflowReadPrivilege({ security, request, spaceId });
+  const { read: canRead } = await getWorkflowsClient(request).getAuthorizedOperations(spaceId);
   if (!canRead) {
     throw new Error(
       `Unauthorized to reference workflow '${workflowId}'. The workflowsManagement read privilege is required.`
@@ -301,14 +297,13 @@ const assertWorkflowReadAccess = async ({
 const assertWorkflowCreateAccess = async ({
   spaceId,
   request,
-  getSecurityStart,
+  getWorkflowsClient,
 }: {
   spaceId: string;
   request: KibanaRequest;
-  getSecurityStart: () => Promise<SecurityPluginStart | undefined>;
+  getWorkflowsClient: (request: KibanaRequest) => WorkflowsScopedClient;
 }): Promise<void> => {
-  const security = await getSecurityStart();
-  const canCreate = await hasWorkflowCreatePrivilege({ security, request, spaceId });
+  const { create: canCreate } = await getWorkflowsClient(request).getAuthorizedOperations(spaceId);
   if (!canCreate) {
     throw new Error(
       'Unauthorized to create a workflow. The workflowsManagement create privilege is required.'
@@ -320,15 +315,14 @@ const assertWorkflowUpdateAccess = async ({
   workflowId,
   spaceId,
   request,
-  getSecurityStart,
+  getWorkflowsClient,
 }: {
   workflowId: string;
   spaceId: string;
   request: KibanaRequest;
-  getSecurityStart: () => Promise<SecurityPluginStart | undefined>;
+  getWorkflowsClient: (request: KibanaRequest) => WorkflowsScopedClient;
 }): Promise<void> => {
-  const security = await getSecurityStart();
-  const canUpdate = await hasWorkflowUpdatePrivilege({ security, request, spaceId });
+  const { update: canUpdate } = await getWorkflowsClient(request).getAuthorizedOperations(spaceId);
   if (!canUpdate) {
     throw new Error(
       `Unauthorized to update workflow '${workflowId}'. The workflowsManagement update privilege is required.`
@@ -474,21 +468,21 @@ const persistWorkflow = async ({
   workflowsManagement,
   spaceId,
   request,
-  getSecurityStart,
+  getWorkflowsClient,
 }: {
   yaml: string;
   existingWorkflowId?: string;
   workflowsManagement: WorkflowsManagementApi;
   spaceId: string;
   request: KibanaRequest;
-  getSecurityStart: () => Promise<SecurityPluginStart | undefined>;
+  getWorkflowsClient: (request: KibanaRequest) => WorkflowsScopedClient;
 }): Promise<{ workflowId: string; newlyCreated: boolean }> => {
   if (existingWorkflowId !== undefined) {
     await assertWorkflowUpdateAccess({
       workflowId: existingWorkflowId,
       spaceId,
       request,
-      getSecurityStart,
+      getWorkflowsClient,
     });
 
     // Confirmed as an overwrite before overwriting: the user approved replacing a workflow that
@@ -507,7 +501,7 @@ const persistWorkflow = async ({
     return { workflowId: existingWorkflowId, newlyCreated: false };
   }
 
-  await assertWorkflowCreateAccess({ spaceId, request, getSecurityStart });
+  await assertWorkflowCreateAccess({ spaceId, request, getWorkflowsClient });
   const created = await workflowsManagement.createWorkflow({ yaml }, spaceId, request);
 
   return { workflowId: created.id, newlyCreated: true };
@@ -522,19 +516,19 @@ const runSavedAutomation = async ({
   spaceId,
   request,
   workflowsManagement,
-  getSecurityStart,
+  getWorkflowsClient,
   logger,
 }: {
   workflowId: string;
   spaceId: string;
   request: KibanaRequest;
   workflowsManagement: WorkflowsManagementApi;
-  getSecurityStart: () => Promise<SecurityPluginStart | undefined>;
+  getWorkflowsClient: (request: KibanaRequest) => WorkflowsScopedClient;
   logger: Logger;
 }): Promise<SaveAutomationRunResult> => {
   try {
-    const security = await getSecurityStart();
-    const canExecute = await hasWorkflowExecutePrivilege({ security, request, spaceId });
+    const authorizedOperations = await getWorkflowsClient(request).getAuthorizedOperations(spaceId);
+    const canExecute = authorizedOperations.execute;
     if (!canExecute) {
       return {
         started: false,
@@ -550,7 +544,7 @@ const runSavedAutomation = async ({
       // Enabling is a write to the saved workflow, and holding execute says nothing about holding
       // update — the attach-by-id path reaches here having only checked read and execute. Asked
       // before the write rather than after, so a refusal reads as a privilege answer.
-      const canUpdate = await hasWorkflowUpdatePrivilege({ security, request, spaceId });
+      const canUpdate = authorizedOperations.update;
       if (!canUpdate) {
         return {
           started: false,
@@ -618,6 +612,7 @@ export const saveAutomationHandler = async ({
   getCoreStart,
   getSecurityStart,
   getWorkflowsManagement,
+  getWorkflowsClient,
 }: {
   params: SaveAutomationParams;
   request: KibanaRequest;
@@ -628,6 +623,7 @@ export const saveAutomationHandler = async ({
   getCoreStart: () => Promise<CoreStart>;
   getSecurityStart: () => Promise<SecurityPluginStart | undefined>;
   getWorkflowsManagement: () => WorkflowsManagementApi;
+  getWorkflowsClient: (request: KibanaRequest) => WorkflowsScopedClient;
 }): Promise<SaveAutomationResult> => {
   await assertContextEngineWriteAccess({ request, spaceId, getCoreStart, getSecurityStart });
 
@@ -646,7 +642,7 @@ export const saveAutomationHandler = async ({
       workflowId: params.workflowId,
       spaceId,
       request,
-      getSecurityStart,
+      getWorkflowsClient,
       workflowsManagement,
     });
 
@@ -673,7 +669,7 @@ export const saveAutomationHandler = async ({
         spaceId,
         request,
         workflowsManagement,
-        getSecurityStart,
+        getWorkflowsClient,
         logger,
       });
     }
@@ -698,7 +694,7 @@ export const saveAutomationHandler = async ({
     workflowsManagement,
     spaceId,
     request,
-    getSecurityStart,
+    getWorkflowsClient,
   });
 
   let result: SaveAutomationResult;
@@ -737,7 +733,7 @@ export const saveAutomationHandler = async ({
       spaceId,
       request,
       workflowsManagement,
-      getSecurityStart,
+      getWorkflowsClient,
       logger,
     });
   }

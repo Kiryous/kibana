@@ -15,7 +15,6 @@
   ],
   "kbn_references": [
     "@kbn/core-http-server",
-    "@kbn/security-plugin-types-server",
     "@kbn/inference-tracing",
     "@kbn/utility-types",
     "@kbn/workflows",

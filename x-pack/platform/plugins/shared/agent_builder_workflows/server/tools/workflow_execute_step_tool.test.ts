@@ -197,7 +197,9 @@ describe('registerWorkflowExecuteStepTool', () => {
       },
     } as any;
 
-    registerWorkflowExecuteStepTool(agentBuilder, mockApi);
+    registerWorkflowExecuteStepTool(agentBuilder, {
+      getScopedClient: jest.fn(() => mockApi),
+    } as any);
   });
 
   afterEach(() => {
@@ -254,15 +256,13 @@ describe('registerWorkflowExecuteStepTool', () => {
       expect(data.executionId).toBe('exec-123');
       expect(data.status).toBe(ExecutionStatus.COMPLETED);
       expect(data.duration).toBe(150);
-      expect(mockApi.testStep).toHaveBeenCalledWith(
-        VALID_WORKFLOW_YAML,
-        'log_step',
-        'wf-1',
-        undefined,
-        {},
-        'default',
-        context.request
-      );
+      expect(mockApi.testStep).toHaveBeenCalledWith({
+        workflowYaml: VALID_WORKFLOW_YAML,
+        stepId: 'log_step',
+        workflowId: 'wf-1',
+        contextOverride: {},
+        spaceId: 'default',
+      });
     });
 
     it('executes an elasticsearch.search step (safe)', async () => {
@@ -302,15 +302,13 @@ describe('registerWorkflowExecuteStepTool', () => {
       expect(data.success).toBe(true);
       expect(data.executionId).toBe('exec-cases-123');
       expect(data.status).toBe(ExecutionStatus.COMPLETED);
-      expect(mockApi.testStep).toHaveBeenCalledWith(
-        VALID_WORKFLOW_YAML,
-        'get_case',
-        'wf-1',
-        undefined,
-        {},
-        'default',
-        context.request
-      );
+      expect(mockApi.testStep).toHaveBeenCalledWith({
+        workflowYaml: VALID_WORKFLOW_YAML,
+        stepId: 'get_case',
+        workflowId: 'wf-1',
+        contextOverride: {},
+        spaceId: 'default',
+      });
     });
 
     it.each([
@@ -368,15 +366,13 @@ steps:
         context
       );
 
-      expect(mockApi.testStep).toHaveBeenCalledWith(
-        VALID_WORKFLOW_YAML,
-        'log_step',
-        'wf-1',
-        undefined,
-        override,
-        'default',
-        context.request
-      );
+      expect(mockApi.testStep).toHaveBeenCalledWith({
+        workflowYaml: VALID_WORKFLOW_YAML,
+        stepId: 'log_step',
+        workflowId: 'wf-1',
+        contextOverride: override,
+        spaceId: 'default',
+      });
     });
 
     it('returns failed status when step execution fails', async () => {
@@ -416,15 +412,13 @@ steps:
 
       expect(data.success).toBe(true);
       expect(data.status).toBe(ExecutionStatus.COMPLETED);
-      expect(mockApi.testStep).toHaveBeenCalledWith(
-        VALID_WORKFLOW_YAML,
-        'nested_log',
-        'wf-1',
-        undefined,
-        {},
-        'default',
-        context.request
-      );
+      expect(mockApi.testStep).toHaveBeenCalledWith({
+        workflowYaml: VALID_WORKFLOW_YAML,
+        stepId: 'nested_log',
+        workflowId: 'wf-1',
+        contextOverride: {},
+        spaceId: 'default',
+      });
     });
 
     it('executes a nested safe step (inside if.else)', async () => {
@@ -460,7 +454,7 @@ steps:
       const context = createMockContext(VALID_WORKFLOW_YAML);
       const result = await invokeHandler(registeredTool, { stepName: 'inner_if' }, context);
       const data = result.results[0].data as Record<string, unknown>;
-      const stubbedYaml = mockApi.testStep.mock.calls[0][0] as string;
+      const stubbedYaml = mockApi.testStep.mock.calls[0][0].workflowYaml as string;
 
       expect(data.success).toBe(true);
       expect(data.conditionTest).toBe(true);
@@ -600,7 +594,7 @@ steps:
       const context = createMockContext(VALID_WORKFLOW_YAML);
       const result = await invokeHandler(registeredTool, { stepName: 'check_alerts' }, context);
       const data = result.results[0].data as Record<string, unknown>;
-      const stubbedYaml = mockApi.testStep.mock.calls[0][0] as string;
+      const stubbedYaml = mockApi.testStep.mock.calls[0][0].workflowYaml as string;
 
       expect(data.success).toBe(true);
       expect(data.conditionTest).toBe(true);
@@ -663,7 +657,7 @@ steps:
         context
       );
       const data = result.results[0].data as Record<string, unknown>;
-      const stubbedYaml = mockApi.testStep.mock.calls[0][0] as string;
+      const stubbedYaml = mockApi.testStep.mock.calls[0][0].workflowYaml as string;
 
       expect(data.success).toBe(true);
       expect(data.conditionTest).toBe(true);

@@ -6,6 +6,7 @@
  */
 
 import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
+import { WorkflowForbiddenError } from '@kbn/workflows-management-plugin/server';
 import type { RunContext } from '@kbn/agent-builder-server';
 import {
   isToolHandlerStandardReturn,
@@ -15,54 +16,42 @@ import { httpServerMock } from '@kbn/core-http-server-mocks';
 import { ToolType, ToolResultType, isForbiddenError } from '@kbn/agent-builder-common';
 import { getWorkflowToolType } from './tool_type';
 import { isEnabledDefinition, isDisabledDefinition } from '../definitions';
-import {
-  executeWorkflow,
-  hasWorkflowReadPrivilege,
-  hasWorkflowExecutePrivilege,
-} from '@kbn/agent-builder-tools-base/workflows';
+import { executeWorkflow } from '@kbn/agent-builder-tools-base/workflows';
 
 jest.mock('@kbn/agent-builder-tools-base/workflows', () => ({
   executeWorkflow: jest.fn(),
-  hasWorkflowReadPrivilege: jest.fn(),
-  hasWorkflowExecutePrivilege: jest.fn(),
 }));
 
-jest.mock('./validation', () => ({
-  validateWorkflowId: jest.fn(),
-}));
+class TestForbiddenError extends WorkflowForbiddenError {}
 
 const executeWorkflowMock = executeWorkflow as jest.MockedFunction<typeof executeWorkflow>;
-const hasReadMock = hasWorkflowReadPrivilege as jest.MockedFunction<
-  typeof hasWorkflowReadPrivilege
->;
-const hasExecuteMock = hasWorkflowExecutePrivilege as jest.MockedFunction<
-  typeof hasWorkflowExecutePrivilege
->;
-
-const security = undefined;
 
 describe('workflow tool type', () => {
+  const scopedClient = {
+    getWorkflow: jest.fn(),
+    getAuthorizedOperations: jest.fn(),
+  };
   const mockWorkflowsManagement = {
     management: {} as WorkflowsServerPluginSetup['management'],
-  } as WorkflowsServerPluginSetup;
+    getScopedClient: jest.fn(() => scopedClient),
+  } as unknown as WorkflowsServerPluginSetup;
 
   beforeEach(() => {
     // Allow by default; individual tests override to test denials.
-    hasReadMock.mockResolvedValue(true);
-    hasExecuteMock.mockResolvedValue(true);
+    scopedClient.getAuthorizedOperations.mockResolvedValue({ read: true, execute: true });
+    scopedClient.getWorkflow.mockResolvedValue({ id: 'wf-123', definition: { inputs: [] } });
   });
 
   afterEach(() => jest.clearAllMocks());
 
   it('returns disabled when workflowsManagement is not provided', () => {
-    const toolType = getWorkflowToolType({ workflowsManagement: undefined, security });
+    const toolType = getWorkflowToolType({ workflowsManagement: undefined });
     expect(isDisabledDefinition(toolType)).toBe(true);
   });
 
   it('returns enabled when workflowsManagement is provided', () => {
     const toolType = getWorkflowToolType({
       workflowsManagement: mockWorkflowsManagement,
-      security,
     });
     expect(isEnabledDefinition(toolType)).toBe(true);
     expect(toolType.toolType).toBe(ToolType.workflow);
@@ -82,7 +71,6 @@ describe('workflow tool type', () => {
     const getHandler = async () => {
       const toolType = getWorkflowToolType({
         workflowsManagement: mockWorkflowsManagement,
-        security,
       });
       if (!isEnabledDefinition(toolType)) throw new Error('Expected enabled');
       const dynamicProps = await toolType.getDynamicProps(config, { spaceId: 'default', request });
@@ -90,7 +78,7 @@ describe('workflow tool type', () => {
     };
 
     it('does not execute the workflow when the caller lacks execute privilege', async () => {
-      hasExecuteMock.mockResolvedValue(false);
+      scopedClient.getAuthorizedOperations.mockResolvedValue({ read: true, execute: false });
       const handler = await getHandler();
       const runContext: RunContext = { runId: 'run-1', stack: [] };
 
@@ -104,7 +92,6 @@ describe('workflow tool type', () => {
     });
 
     it('executes the workflow when the caller holds execute privilege', async () => {
-      hasExecuteMock.mockResolvedValue(true);
       const handler = await getHandler();
       const runContext: RunContext = { runId: 'run-1', stack: [] };
 
@@ -114,10 +101,11 @@ describe('workflow tool type', () => {
     });
 
     it('throws a forbidden error on create when the caller lacks read privilege', async () => {
-      hasReadMock.mockResolvedValue(false);
+      scopedClient.getWorkflow.mockRejectedValue(
+        new TestForbiddenError('The workflowsManagement read privilege is required.')
+      );
       const toolType = getWorkflowToolType({
         workflowsManagement: mockWorkflowsManagement,
-        security,
       });
       if (!isEnabledDefinition(toolType)) throw new Error('Expected enabled');
 
@@ -134,10 +122,8 @@ describe('workflow tool type', () => {
     });
 
     it('allows create when the caller holds read privilege', async () => {
-      hasReadMock.mockResolvedValue(true);
       const toolType = getWorkflowToolType({
         workflowsManagement: mockWorkflowsManagement,
-        security,
       });
       if (!isEnabledDefinition(toolType)) throw new Error('Expected enabled');
 
@@ -147,6 +133,23 @@ describe('workflow tool type', () => {
           context: { spaceId: 'default', request, esClient: {} as any },
         })
       ).resolves.toEqual(config);
+      expect(mockWorkflowsManagement.getScopedClient).toHaveBeenCalledWith(request);
+    });
+
+    it('returns an empty schema when the caller lacks read privilege', async () => {
+      scopedClient.getWorkflow.mockRejectedValue(
+        new TestForbiddenError('The workflowsManagement read privilege is required.')
+      );
+      const toolType = getWorkflowToolType({
+        workflowsManagement: mockWorkflowsManagement,
+      });
+      if (!isEnabledDefinition(toolType)) throw new Error('Expected enabled');
+
+      const dynamicProps = await toolType.getDynamicProps(config, { spaceId: 'default', request });
+      const schema = await dynamicProps.getSchema();
+
+      expect(mockWorkflowsManagement.getScopedClient).toHaveBeenCalledWith(request);
+      expect(Object.keys(schema.shape)).toEqual([]);
     });
   });
 
@@ -164,7 +167,6 @@ describe('workflow tool type', () => {
     it('passes metadata with agent_id when agent is in the run context stack', async () => {
       const toolType = getWorkflowToolType({
         workflowsManagement: mockWorkflowsManagement,
-        security,
       });
       if (!isEnabledDefinition(toolType)) throw new Error('Expected enabled');
 
@@ -191,7 +193,6 @@ describe('workflow tool type', () => {
     it('passes undefined metadata when no agent is in the run context stack', async () => {
       const toolType = getWorkflowToolType({
         workflowsManagement: mockWorkflowsManagement,
-        security,
       });
       if (!isEnabledDefinition(toolType)) throw new Error('Expected enabled');
 
@@ -218,7 +219,6 @@ describe('workflow tool type', () => {
     it('picks the most recent agent from a nested stack', async () => {
       const toolType = getWorkflowToolType({
         workflowsManagement: mockWorkflowsManagement,
-        security,
       });
       if (!isEnabledDefinition(toolType)) throw new Error('Expected enabled');
 

@@ -37,6 +37,8 @@ steps:
       getAvailableConnectors: jest
         .fn()
         .mockResolvedValue({ connectorTypes: {}, totalConnectors: 0 }),
+    } as any,
+    workflowsClient: {
       validateWorkflow: jest.fn().mockResolvedValue({
         valid: true,
         diagnostics: [],
@@ -133,7 +135,7 @@ steps:
     // Keyed off the YAML rather than call order: the tools node validates after
     // every edit, so a call-order mock would hand the "valid" answer to the
     // first attempt's per-edit check and the graph would never retry.
-    deps.workflowsApi.validateWorkflow = jest.fn().mockImplementation(async (yaml: string) =>
+    deps.workflowsClient.validateWorkflow = jest.fn().mockImplementation(async (yaml: string) =>
       yaml === VALID_YAML
         ? { valid: true, diagnostics: [], parsedWorkflow: PARSED_WORKFLOW }
         : {
@@ -147,7 +149,7 @@ steps:
     // The returned YAML is the second attempt's, not the rejected first attempt's.
     expect(result.yaml).toBe(VALID_YAML);
     // Per-edit + post-loop validation, once per attempt.
-    expect(deps.workflowsApi.validateWorkflow).toHaveBeenCalledTimes(4);
+    expect(deps.workflowsClient.validateWorkflow).toHaveBeenCalledTimes(4);
   });
 
   it('throws after maxRetries validation failures', async () => {
@@ -168,7 +170,7 @@ steps:
     const chatModel = buildChatModel(responses);
 
     const deps = baseDeps(chatModel);
-    deps.workflowsApi.validateWorkflow = jest.fn().mockResolvedValue({
+    deps.workflowsClient.validateWorkflow = jest.fn().mockResolvedValue({
       valid: false,
       diagnostics: [{ severity: 'error', source: 's', message: 'bad' }],
     });
@@ -190,7 +192,7 @@ steps:
 
     const deps = baseDeps(chatModel);
     // Per-edit + post-loop validation will both call validateWorkflow.
-    deps.workflowsApi.validateWorkflow = jest.fn().mockResolvedValue({
+    deps.workflowsClient.validateWorkflow = jest.fn().mockResolvedValue({
       valid: true,
       diagnostics: [],
       parsedWorkflow: PARSED_WORKFLOW,
@@ -200,7 +202,7 @@ steps:
     expect(result.workflow.name).toBe('hello world');
     // Per-edit validation runs once for the single set_yaml dispatch,
     // post-loop validation runs once more after the agent exits the loop.
-    expect(deps.workflowsApi.validateWorkflow).toHaveBeenCalledTimes(2);
+    expect(deps.workflowsClient.validateWorkflow).toHaveBeenCalledTimes(2);
   });
 
   it('does not validate during lookup-only tool calls', async () => {
@@ -234,7 +236,7 @@ steps:
     const chatModel = buildChatModel(responses);
 
     const deps = baseDeps(chatModel);
-    deps.workflowsApi.validateWorkflow = jest.fn().mockResolvedValue({
+    deps.workflowsClient.validateWorkflow = jest.fn().mockResolvedValue({
       valid: true,
       diagnostics: [],
       parsedWorkflow: {
@@ -249,6 +251,6 @@ steps:
 
     // get_step_definitions does NOT trigger per-edit validation;
     // set_yaml does (once); post-loop validate runs (once more).
-    expect(deps.workflowsApi.validateWorkflow).toHaveBeenCalledTimes(2);
+    expect(deps.workflowsClient.validateWorkflow).toHaveBeenCalledTimes(2);
   });
 });

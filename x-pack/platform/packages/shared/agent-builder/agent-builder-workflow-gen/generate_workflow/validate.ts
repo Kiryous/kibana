@@ -5,21 +5,19 @@
  * 2.0.
  */
 
-import type { KibanaRequest } from '@kbn/core-http-server';
-import type { WorkflowsManagementApi } from '@kbn/workflows-management-plugin/server';
+import type { WorkflowsScopedClient } from '@kbn/workflows-management-plugin/server';
 import type { ValidationResult } from './types';
 
 interface Deps {
-  api: WorkflowsManagementApi;
+  workflowsClient: Pick<WorkflowsScopedClient, 'validateWorkflow'>;
   spaceId: string;
-  request: KibanaRequest;
 }
 
 export const validateGeneratedYaml = async (
   yaml: string,
-  { api, spaceId, request }: Deps
+  { workflowsClient, spaceId }: Deps
 ): Promise<ValidationResult> => {
-  const result = await api.validateWorkflow(yaml, spaceId, request);
+  const result = await workflowsClient.validateWorkflow(yaml, spaceId);
 
   if (result.valid && result.parsedWorkflow) {
     return { valid: true, parsedWorkflow: result.parsedWorkflow, errors: [] };

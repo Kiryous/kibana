@@ -21,8 +21,10 @@ import {
 } from '@kbn/workflows-yaml';
 import { z } from '@kbn/zod/v4';
 import { WORKFLOW_YAML_ATTACHMENT_TYPE } from '@kbn/workflows/common/constants';
-import type { WorkflowsServerPluginSetup } from '@kbn/workflows-management-plugin/server';
-type WorkflowsManagementApi = WorkflowsServerPluginSetup['management'];
+import type {
+  WorkflowsScopedClient,
+  WorkflowsServerPluginSetup,
+} from '@kbn/workflows-management-plugin/server';
 import type { AgentBuilderPluginSetup } from '@kbn/agent-builder-server';
 
 export const WORKFLOW_EXECUTE_STEP_TOOL_ID = 'platform.workflows.workflow_execute_step';
@@ -306,25 +308,21 @@ const executeAndPollStep = async ({
   workflowId,
   contextOverride,
   spaceId,
-  request,
 }: {
-  api: WorkflowsManagementApi;
+  api: WorkflowsScopedClient;
   yaml: string;
   stepName: string;
   workflowId?: string;
   contextOverride?: Record<string, unknown>;
   spaceId: string;
-  request: ToolHandlerContext['request'];
 }) => {
-  const executionId = await api.testStep(
-    yaml,
-    stepName,
+  const executionId = await api.testStep({
+    workflowYaml: yaml,
+    stepId: stepName,
     workflowId,
-    undefined,
-    contextOverride ?? {},
+    contextOverride: contextOverride ?? {},
     spaceId,
-    request
-  );
+  });
 
   const result = await pollExecution(api, executionId, stepName, spaceId);
 
@@ -350,15 +348,13 @@ const getUnsafeStepValidation = async ({
   api,
   yaml,
   spaceId,
-  request,
 }: {
-  api: WorkflowsManagementApi;
+  api: WorkflowsScopedClient;
   yaml: string;
   spaceId: string;
-  request: ToolHandlerContext['request'];
 }): Promise<{ valid: boolean; errors?: string[] } | undefined> => {
   try {
-    const result = await api.validateWorkflow(yaml, spaceId, request);
+    const result = await api.validateWorkflow(yaml, spaceId);
     if (result.valid) {
       return { valid: true };
     }
@@ -380,7 +376,7 @@ const executeConditionStepWithStubs = async ({
   contextOverride,
   context,
 }: {
-  api: WorkflowsManagementApi;
+  api: WorkflowsScopedClient;
   yaml: string;
   stepName: string;
   workflowId?: string;
@@ -395,7 +391,6 @@ const executeConditionStepWithStubs = async ({
       workflowId,
       contextOverride,
       spaceId: context.spaceId,
-      request: context.request,
     });
 
     return createToolResult({
@@ -458,7 +453,7 @@ const createUnsafeStepResult = async ({
   unsafeStep,
   context,
 }: {
-  api: WorkflowsManagementApi;
+  api: WorkflowsScopedClient;
   yaml: string;
   stepName: string;
   stepInfo: StepInfo;
@@ -469,7 +464,6 @@ const createUnsafeStepResult = async ({
     api,
     yaml,
     spaceId: context.spaceId,
-    request: context.request,
   });
 
   const isChildUnsafe = unsafeStep.stepId !== stepName;
@@ -489,7 +483,7 @@ const createUnsafeStepResult = async ({
 };
 
 const pollExecution = async (
-  api: WorkflowsManagementApi,
+  api: WorkflowsScopedClient,
   executionId: string,
   stepName: string,
   spaceId: string
@@ -534,7 +528,7 @@ const pollExecution = async (
 
 export function registerWorkflowExecuteStepTool(
   agentBuilder: AgentBuilderPluginSetup,
-  api: WorkflowsManagementApi
+  workflowsManagement: WorkflowsServerPluginSetup
 ): void {
   agentBuilder.tools.register({
     id: WORKFLOW_EXECUTE_STEP_TOOL_ID,
@@ -584,6 +578,7 @@ API documentation — Workflows guide: https://www.elastic.co/docs/explore-analy
       { stepName, yaml: inlineYaml, contextOverride, confirmation_body: confirmationBody },
       context
     ) => {
+      const api = workflowsManagement.getScopedClient(context.request);
       const attachment = inlineYaml ? null : findWorkflowYamlAttachment(context);
       if (!inlineYaml && !attachment) {
         return createToolResult({
@@ -712,7 +707,6 @@ API documentation — Workflows guide: https://www.elastic.co/docs/explore-analy
           workflowId,
           contextOverride,
           spaceId: context.spaceId,
-          request: context.request,
         });
 
         return createToolResult(formatExecutionResult({ executionId, result }));

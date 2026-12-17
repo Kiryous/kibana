@@ -21,10 +21,12 @@ export const generateWorkflow = async ({
   request,
   spaceId,
   workflowsApi,
+  workflowsClient,
 }: GenerateWorkflowParams): Promise<GenerateWorkflowResponse> => {
   const graph = createGenerateWorkflowGraph({
     model,
     api: workflowsApi,
+    workflowsClient,
     request,
     spaceId,
     logger,
